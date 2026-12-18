@@ -1,0 +1,295 @@
+import { Store, type ChatMessage, type Post } from './store/fsm';
+import { localDb } from './store/idb';
+import { defaultProfile, seedDialogs, seedMessages, seedPosts } from './store/seed';
+import { applyTheme, detectInitialTheme } from './theme';
+import { RibbonApp } from './ui/app';
+import { initTelegramMiniApp, syncTgHeader } from './ui/tma';
+import { PhysicsBridge } from './wasm/physics';
+import type { WorkerIn, WorkerOut } from './worker/protocol';
+
+const t0 = (window as unknown as { __RB_T0?: number }).__RB_T0 ?? performance.now();
+
+const tma = initTelegramMiniApp();
+const initialTheme = tma.theme ?? detectInitialTheme();
+applyTheme(initialTheme);
+syncTgHeader(initialTheme);
+
+const params = new URLSearchParams(location.search);
+const inviteParam = params.get('invite') || tma.startParam || null;
+const postParam = params.get('post');
+
+const profile = defaultProfile();
+if (tma.tgUser?.name) profile.displayName = tma.tgUser.name;
+if (tma.tgUser?.username) profile.handle = `@${tma.tgUser.username}`;
+
+const store = new Store({
+  tab: 'discover',
+  theme: initialTheme,
+  conn: 'booting',
+  transport: 'loopback',
+  authKeyId: '',
+  handshakeFp: '',
+  activeTag: '全部',
+  dialogFilter: 'all',
+  dialogQuery: '',
+  activePeerId: 2001,
+  mobileChatOpen: false,
+  inspectorOpen: false,
+  posts: seedPosts(),
+  dialogs: seedDialogs(),
+  messages: seedMessages(),
+  secrets: {},
+  wire: [],
+  profile,
+  metrics: {
+    domMs: 0,
+    idbMs: 0,
+    wasmMs: 0,
+    handshakeMs: 0,
+    rttMs: -1,
+    fps: 0,
+    cloudRecords: 0,
+  },
+  toast: '',
+  invitedBy: inviteParam,
+});
+
+// Dedicated Web Worker isolates all MTProto 2.0 crypto, DH & WebSocket I/O from the 120Hz UI thread.
+const workerUrl = new URL('./mtproto.worker.js', location.href);
+const wasmUrl = new URL('./engine_wasm.wasm', location.href).href;
+const worker = new Worker(workerUrl, { type: 'module' });
+const sendWorker = (msg: WorkerIn) => worker.postMessage(msg);
+
+const root = document.getElementById('app')!;
+const app = new RibbonApp(root, store, sendWorker);
+store.patch({ metrics: { ...store.get().metrics, domMs: +(performance.now() - t0).toFixed(1) } });
+
+if (inviteParam) {
+  app.showToast(`欢迎通过邀请码 ${inviteParam} 加入 Ribbon 丝带社区 🎀`);
+}
+if (postParam) {
+  const found = store.get().posts.find((p) => p.id === postParam);
+  if (found) requestAnimationFrame(() => app.openPostModal(found, false));
+}
+
+// 1. Stream-instantiate Rust/Wasm layout & spring physics engine in parallel
+PhysicsBridge.load(wasmUrl)
+  .then(({ bridge, ms }) => {
+    store.patch({ metrics: { ...store.get().metrics, wasmMs: ms } });
+    app.attachPhysics(bridge);
+  })
+  .catch((err) => {
+    console.error('Failed to load engine_wasm.wasm:', err);
+    app.showToast('Wasm 引擎加载失败，请确认已运行 npm run build');
+  });
+
+// 2. Hydrate Local-First IndexedDB cache asynchronously without blocking first paint
+(async () => {
+  const idbT0 = performance.now();
+  const [savedProfile, savedPosts, savedMsgs] = await Promise.all([
+    localDb.getProfile(),
+    localDb.getAllPosts(),
+    localDb.getAllMessages(),
+  ]);
+  const st = store.get();
+  const postMap = new Map<string, Post>();
+  for (const p of st.posts) postMap.set(p.id, p);
+  for (const p of savedPosts) postMap.set(p.id, p);
+  const mergedPosts = [...postMap.values()].sort((a, b) => b.date - a.date);
+
+  const mergedMsgs: Record<number, ChatMessage[]> = { ...st.messages };
+  const now = Date.now();
+  for (const m of savedMsgs) {
+    if (m.expiresAt && m.expiresAt <= now) {
+      void localDb.deleteMessage(m.id);
+      continue;
+    }
+    const list = mergedMsgs[m.peerId] ? [...mergedMsgs[m.peerId]] : [];
+    const idx = list.findIndex((x) => x.id === m.id);
+    if (idx >= 0) list[idx] = m;
+    else list.push(m);
+    list.sort((a, b) => a.date - b.date);
+    mergedMsgs[m.peerId] = list;
+  }
+
+  store.patch({
+    profile: savedProfile ?? st.profile,
+    posts: mergedPosts,
+    messages: mergedMsgs,
+    metrics: { ...store.get().metrics, idbMs: +(performance.now() - idbT0).toFixed(1) },
+  });
+})();
+
+// 3. Boot MTProto 2.0 Web Worker (auto-try live /mtproto on localhost; instant embedded loopback on static hosts)
+const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+const customWs = params.get('ws') || undefined;
+const wsUrl = customWs ?? (isLocal && location.port ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/mtproto` : undefined);
+sendWorker({ type: 'boot', wasmUrl, wsUrl, preferLoopback: !wsUrl });
+
+worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
+  const msg = ev.data;
+  const st = store.get();
+  switch (msg.type) {
+    case 'conn_state':
+      store.transitionConn(msg.state, { transport: msg.transport });
+      if (msg.state === 'handshaking') {
+        store.patch({ secrets: {} });
+        app.resetSecretInitCache();
+      }
+      break;
+    case 'handshake_ready':
+      store.transitionConn('ready', {
+        transport: msg.transport,
+        authKeyId: msg.authKeyId,
+        handshakeFp: msg.fingerprintHex,
+        metrics: { ...st.metrics, handshakeMs: msg.ms },
+      });
+      app.resetSecretInitCache();
+      // Replay any pending optimistic outbox items
+      void localDb.getOutbox().then((items) => {
+        for (const it of items) {
+          if (it.kind === 'cloud') {
+            sendWorker({ type: 'send_cloud', peerId: it.peerId, randomId: it.randomId, sender: st.profile.displayName, text: it.text, replyTo: '0' });
+          } else {
+            sendWorker({ type: 'send_secret', chatId: it.peerId, randomId: it.randomId, text: it.text });
+          }
+        }
+      });
+      break;
+    case 'pong':
+      store.patch({ metrics: { ...st.metrics, rttMs: msg.rttMs } });
+      app.showToast(`MTProto 2.0 Pong · ${msg.rttMs} ms`);
+      break;
+    case 'wire':
+      store.patch({ wire: [msg.event, ...st.wire].slice(0, 60) });
+      break;
+    case 'cloud_ack': {
+      void localDb.removeOutbox(msg.randomId);
+      const list = (st.messages[msg.peerId] ?? []).map((m) =>
+        m.randomId === msg.randomId ? { ...m, id: `srv-${msg.serverMsgId}`, status: 'read' as const, date: msg.date } : m
+      );
+      store.patch({
+        messages: { ...st.messages, [msg.peerId]: list },
+        metrics: { ...st.metrics, cloudRecords: msg.cloudRecords },
+      });
+      const done = list.find((m) => m.randomId === msg.randomId);
+      if (done) {
+        void localDb.deleteMessage(`tmp-${msg.randomId}`);
+        void localDb.saveMessage(done);
+      }
+      break;
+    }
+    case 'cloud_new': {
+      const list = st.messages[msg.peerId] ?? [];
+      if (list.some((m) => m.id === `srv-${msg.serverMsgId}`)) break;
+      const incoming: ChatMessage = {
+        id: `srv-${msg.serverMsgId}`,
+        peerId: msg.peerId,
+        sender: msg.sender,
+        isOut: false,
+        text: msg.text,
+        date: msg.date,
+        status: 'read',
+      };
+      const isActive = st.tab === 'chats' && st.activePeerId === msg.peerId;
+      const dialogs = st.dialogs.map((d) =>
+        d.id === msg.peerId
+          ? { ...d, lastText: `${msg.sender}：${msg.text}`, lastDate: msg.date, unread: isActive ? 0 : d.unread + 1 }
+          : d
+      );
+      store.patch({ messages: { ...st.messages, [msg.peerId]: [...list, incoming] }, dialogs });
+      void localDb.saveMessage(incoming);
+      break;
+    }
+    case 'post_ack': {
+      const posts = st.posts.map((p) =>
+        p.id === `local-${msg.randomId}` ? { ...p, pending: false, date: msg.date } : p
+      );
+      store.patch({ posts, metrics: { ...st.metrics, cloudRecords: msg.cloudRecords } });
+      break;
+    }
+    case 'secret_ready':
+      store.patch({ secrets: { ...st.secrets, [msg.meta.chatId]: msg.meta } });
+      break;
+    case 'secret_sent_ct': {
+      const list = (st.messages[msg.chatId] ?? []).map((m) =>
+        m.randomId === msg.randomId ? { ...m, ciphertextHex: msg.ciphertextHex } : m
+      );
+      store.patch({ messages: { ...st.messages, [msg.chatId]: list } });
+      break;
+    }
+    case 'secret_ack': {
+      void localDb.removeOutbox(msg.randomId);
+      const list = (st.messages[msg.chatId] ?? []).map((m) =>
+        m.randomId === msg.randomId ? { ...m, status: 'sent' as const, date: msg.date } : m
+      );
+      const prevMeta = st.secrets[msg.chatId];
+      store.patch({
+        messages: { ...st.messages, [msg.chatId]: list },
+        secrets: prevMeta
+          ? { ...st.secrets, [msg.chatId]: { ...prevMeta, messagesSinceRekey: msg.messagesSinceRekey } }
+          : st.secrets,
+      });
+      const done = list.find((m) => m.randomId === msg.randomId);
+      if (done) void localDb.saveMessage(done);
+      break;
+    }
+    case 'secret_new': {
+      const list = (st.messages[msg.chatId] ?? []).map((m) =>
+        m.isOut && m.status === 'sent' ? { ...m, status: 'read' as const } : m
+      );
+      const dlg = st.dialogs.find((d) => d.id === msg.chatId);
+      const incoming: ChatMessage = {
+        id: `e2ee-${msg.randomId}`,
+        randomId: msg.randomId,
+        peerId: msg.chatId,
+        sender: dlg?.name ?? '好友',
+        isOut: false,
+        text: msg.text,
+        date: msg.date,
+        status: 'read',
+        ttl: msg.ttl > 0 ? msg.ttl : undefined,
+        expiresAt: msg.ttl > 0 ? Date.now() + msg.ttl * 1000 : undefined,
+        ciphertextHex: msg.ciphertextHex,
+      };
+      const isActive = st.tab === 'chats' && st.activePeerId === msg.chatId;
+      const dialogs = st.dialogs.map((d) =>
+        d.id === msg.chatId
+          ? { ...d, lastText: msg.text, lastDate: msg.date, unread: isActive ? 0 : d.unread + 1 }
+          : d
+      );
+      store.patch({ messages: { ...st.messages, [msg.chatId]: [...list, incoming] }, dialogs });
+      if (isActive) app.advanceWallpaper();
+      void localDb.saveMessage(incoming);
+      break;
+    }
+    case 'secret_ttl': {
+      const prevMeta = st.secrets[msg.chatId];
+      if (prevMeta) {
+        store.patch({ secrets: { ...st.secrets, [msg.chatId]: { ...prevMeta, ttlSeconds: msg.ttlSeconds } } });
+      }
+      break;
+    }
+    case 'error':
+      console.warn('[MTProto Worker]', msg.message);
+      break;
+  }
+};
+
+// 4. Register PWA Service Worker on deployed hosts for sub-10ms repeat visits;
+// skip/unregister on localhost so local rebuilds never serve stale assets.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !('__TAURI__' in window)) {
+  if (isLocal) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((rs) => Promise.all(rs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))).catch(() => {});
+    }
+  } else {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    });
+  }
+}

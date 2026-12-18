@@ -1,0 +1,19 @@
+{
+  "name": "ribbon-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ribbon — ultra-fast MTProto 2.0 + Wasm/Canvas social community & E2EE messenger",
+  "scripts": {
+    "build:wasm": "cargo build -p engine-wasm --target wasm32-unknown-unknown --release",
+    "build:web": "node web/build.mjs",
+    "build": "npm run build:wasm && npm run build:web",
+    "typecheck": "tsc --noEmit",
+    "dev:server": "cargo run -p ribbon-server",
+    "test:rust": "cargo test -p mtproto-tl -p mtproto-core -p layout-physics"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2"
+  }
+}

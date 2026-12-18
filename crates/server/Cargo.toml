@@ -1,0 +1,16 @@
+[package]
+name = "ribbon-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ribbon-server"
+path = "src/main.rs"
+
+[dependencies]
+mtproto-tl.workspace = true
+mtproto-core.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true

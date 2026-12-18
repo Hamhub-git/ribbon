@@ -1,0 +1,10 @@
+[package]
+name = "mtproto-tl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+crc32fast.workspace = true

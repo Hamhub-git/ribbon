@@ -1,0 +1,17 @@
+{
+  "name": "Ribbon · 丝带社区",
+  "short_name": "Ribbon",
+  "description": "极速 MTProto 2.0 + Rust/Wasm 穿搭妆教社区与默认 E2EE 1v1 私密聊天",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#fdfbfc",
+  "theme_color": "#e84c88",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

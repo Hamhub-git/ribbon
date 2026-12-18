@@ -1,0 +1,15 @@
+[package]
+name = "mtproto-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aes.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+crypto-bigint.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+mtproto-tl.workspace = true

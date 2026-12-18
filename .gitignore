@@ -1,0 +1,10 @@
+/target
+/node_modules
+/web/dist
+/web/public/*.wasm
+/src-tauri/target
+/src-tauri/gen/schemas
+*.wal
+*.log
+.DS_Store
+Thumbs.db
