@@ -1279,7 +1279,7 @@ export class RibbonApp {
         'div',
         { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } },
         el('strong', { style: { fontSize: '16px' } }, '我的 X / Telegram 邀请推广卡'),
-        el('button', { className: 'rb-icon-btn press', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
+        el('button', { className: 'rb-icon-btn press', 'aria-label': '关闭', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
       ),
       cv,
       el(
@@ -1398,7 +1398,7 @@ export class RibbonApp {
         'div',
         { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' } },
         el('strong', { style: { fontSize: '16px' } }, '发布新灵感'),
-        el('button', { className: 'rb-icon-btn press', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
+        el('button', { className: 'rb-icon-btn press', 'aria-label': '关闭', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
       ),
       el('div', { className: 'rb-field' }, el('label', null, '标题'), titleIn),
       el('div', { className: 'rb-field' }, el('label', null, '分类标签'), tagSel),
@@ -1467,7 +1467,7 @@ export class RibbonApp {
           icon(ICONS.lock, 18, 2.2),
           `1v1 端到端加密 · ${dlg.name}`
         ),
-        el('button', { className: 'rb-icon-btn press', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
+        el('button', { className: 'rb-icon-btn press', 'aria-label': '关闭', onClick: () => this.closeModal() }, icon(ICONS.close, 19))
       ),
       el(
         'div',
