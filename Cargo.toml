@@ -4,6 +4,7 @@ members = [
     "crates/mtproto-tl",
     "crates/mtproto-core",
     "crates/layout-physics",
+    "crates/physics-wasm",
     "crates/engine-wasm",
     "crates/server",
     "src-tauri",

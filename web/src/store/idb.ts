@@ -1,4 +1,5 @@
 import type { ChatMessage, Post, UserProfile } from './fsm';
+import { POLICY_VERSION } from './privacy';
 
 const DB_NAME = 'ribbon_local_v1';
 const DB_VER = 1;
@@ -10,6 +11,22 @@ export interface OutboxItem {
   text: string;
   createdAt: number;
 }
+
+export interface StorageAudit {
+  cookieCount: number;
+  localStorageKeys: Array<{ key: string; bytes: number; purpose: string }>;
+  postsCount: number;
+  cloudMsgCount: number;
+  secretMsgCount: number;
+  outboxCount: number;
+  estimatedBytes: number;
+}
+
+const KEY_PURPOSES: Record<string, string> = {
+  rb_theme: '日间 / 暗夜主题偏好（防首屏闪烁）',
+  rb_consent_v1: 'Cookie / 本地性能统计同意状态（仅含日期）',
+  rb_privacy_v1: '数据最小化设置（无痕/保留期/默认 TTL）',
+};
 
 class LocalDb {
   private dbPromise: Promise<IDBDatabase> | null = null;
@@ -92,6 +109,156 @@ class LocalDb {
 
   async getOutbox(): Promise<OutboxItem[]> {
     return (await this.tx<OutboxItem[]>('outbox', 'readonly', (s) => s.getAll())) ?? [];
+  }
+
+  /** Deletes persisted messages older than `days` (data minimization retention enforcement). */
+  async purgeOlderThan(days: number): Promise<number> {
+    if (days <= 0) return 0;
+    const cutoffSec = Math.floor(Date.now() / 1000) - days * 86400;
+    const all = await this.getAllMessages();
+    const expired = all.filter((m) => !m.isSystem && m.date < cutoffSec);
+    if (expired.length === 0) return 0;
+    try {
+      const db = await this.open();
+      await new Promise<void>((resolve, reject) => {
+        const t = db.transaction('messages', 'readwrite');
+        const st = t.objectStore('messages');
+        for (const m of expired) st.delete(m.id);
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+      });
+      return expired.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Clears only 1v1 E2EE Secret Chat records (`peerId > 0`) stored on this device. */
+  async clearSecretMessages(): Promise<number> {
+    const all = await this.getAllMessages();
+    const targets = all.filter((m) => m.peerId > 0);
+    try {
+      const db = await this.open();
+      await new Promise<void>((resolve, reject) => {
+        const t = db.transaction(['messages', 'outbox'], 'readwrite');
+        const mst = t.objectStore('messages');
+        for (const m of targets) mst.delete(m.id);
+        const ost = t.objectStore('outbox');
+        const req = ost.getAll();
+        req.onsuccess = () => {
+          for (const it of (req.result as OutboxItem[]) ?? []) {
+            if (it.kind === 'secret') ost.delete(it.randomId);
+          }
+        };
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+      });
+      return targets.length;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Live storage audit shown inside the Cookie / Telemetry & Privacy modal. */
+  async audit(): Promise<StorageAudit> {
+    const [posts, msgs, outbox] = await Promise.all([
+      this.getAllPosts(),
+      this.getAllMessages(),
+      this.getOutbox(),
+    ]);
+    const localStorageKeys: StorageAudit['localStorageKeys'] = [];
+    let lsBytes = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('rb_')) continue;
+        const v = localStorage.getItem(k) ?? '';
+        const b = (k.length + v.length) * 2;
+        lsBytes += b;
+        localStorageKeys.push({
+          key: k,
+          bytes: b,
+          purpose: KEY_PURPOSES[k] ?? 'Ribbon 本地配置',
+        });
+      }
+    } catch {
+      // ignore
+    }
+
+    let idbBytes = new Blob([JSON.stringify({ posts, msgs, outbox })]).size;
+    if (navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate().catch(() => null);
+      if (est && typeof est.usage === 'number' && est.usage > idbBytes) {
+        idbBytes = est.usage;
+      }
+    }
+
+    const secretMsgCount = msgs.filter((m) => m.peerId > 0).length;
+    const rawCookie = document.cookie.trim();
+    return {
+      cookieCount: rawCookie ? rawCookie.split(';').filter((s) => s.trim()).length : 0,
+      localStorageKeys: localStorageKeys.sort((a, b) => a.key.localeCompare(b.key)),
+      postsCount: posts.length,
+      cloudMsgCount: msgs.length - secretMsgCount,
+      secretMsgCount,
+      outboxCount: outbox.length,
+      estimatedBytes: idbBytes + lsBytes,
+    };
+  }
+
+  /** Data portability export (strictly excludes any cryptographic keys / auth_key / DH secrets). */
+  async exportUserData(profile: UserProfile, includeSecret: boolean): Promise<string> {
+    const [posts, msgs] = await Promise.all([this.getAllPosts(), this.getAllMessages()]);
+    const filteredMsgs = msgs
+      .filter((m) => includeSecret || m.peerId <= 0)
+      .map(({ ciphertextHex: _omit, ...rest }) => rest);
+    return JSON.stringify(
+      {
+        schema: 'ribbon-data-export-v1',
+        policyVersion: POLICY_VERSION,
+        exportedDate: new Date().toISOString().slice(0, 10),
+        note: '仅包含本机用户数据；不含 MTProto auth_key、1v1 DH 私钥或任何密码学密钥。',
+        profile,
+        posts,
+        messages: filteredMsgs,
+      },
+      null,
+      2
+    );
+  }
+
+  /** Right to Erasure: completely wipes IndexedDB, `rb_*` localStorage, CacheStorage & SW. */
+  async wipeAll(): Promise<void> {
+    if (this.dbPromise) {
+      const db = await this.dbPromise.catch(() => null);
+      db?.close();
+      this.dbPromise = null;
+    }
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('rb_')) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      // ignore
+    }
+    if ('caches' in window) {
+      await caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))).catch(() => {});
+    }
+    if ('serviceWorker' in navigator) {
+      await navigator.serviceWorker
+        .getRegistrations()
+        .then((rs) => Promise.all(rs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
   }
 }
 

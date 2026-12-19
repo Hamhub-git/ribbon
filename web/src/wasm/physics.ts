@@ -50,6 +50,7 @@ export interface PhysicsExports {
   wallpaper_advance(): void;
   wallpaper_ptr(): number;
   wallpaper_size(): number;
+  wallpaper_version(): number;
 }
 
 export class PhysicsBridge {
@@ -61,24 +62,14 @@ export class PhysicsBridge {
 
   static async load(wasmUrl: string): Promise<{ bridge: PhysicsBridge; ms: number }> {
     const t0 = performance.now();
-    let mem: WebAssembly.Memory | null = null;
-    const imports = {
-      env: {
-        js_get_random(ptr: number, len: number) {
-          if (!mem) return;
-          crypto.getRandomValues(new Uint8Array(mem.buffer, ptr, len));
-        },
-      },
-    };
     const resp = await fetch(wasmUrl);
     let inst: WebAssembly.WebAssemblyInstantiatedSource;
     if ('instantiateStreaming' in WebAssembly && resp.headers.get('content-type')?.includes('wasm')) {
-      inst = await WebAssembly.instantiateStreaming(resp, imports);
+      inst = await WebAssembly.instantiateStreaming(resp, {});
     } else {
-      inst = await WebAssembly.instantiate(await resp.arrayBuffer(), imports);
+      inst = await WebAssembly.instantiate(await resp.arrayBuffer(), {});
     }
     const exports = inst.instance.exports as unknown as PhysicsExports;
-    mem = exports.memory;
     return { bridge: new PhysicsBridge(exports), ms: +(performance.now() - t0).toFixed(1) };
   }
 

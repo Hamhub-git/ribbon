@@ -742,7 +742,6 @@ name = "engine-wasm"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
- "layout-physics",
  "mtproto-core",
  "mtproto-tl",
  "serde",
@@ -2197,6 +2196,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "physics-wasm"
+version = "0.1.0"
+dependencies = [
+ "layout-physics",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 import { Store, type ChatMessage, type Post } from './store/fsm';
 import { localDb } from './store/idb';
+import { loadConsent, loadPrivacySettings } from './store/privacy';
 import { defaultProfile, seedDialogs, seedMessages, seedPosts } from './store/seed';
 import { applyTheme, detectInitialTheme } from './theme';
 import { RibbonApp } from './ui/app';
@@ -17,10 +18,14 @@ syncTgHeader(initialTheme);
 const params = new URLSearchParams(location.search);
 const inviteParam = params.get('invite') || tma.startParam || null;
 const postParam = params.get('post');
+const pageParam = params.get('page');
 
 const profile = defaultProfile();
 if (tma.tgUser?.name) profile.displayName = tma.tgUser.name;
 if (tma.tgUser?.username) profile.handle = `@${tma.tgUser.username}`;
+
+const initialConsent = loadConsent();
+const initialPrivacy = loadPrivacySettings();
 
 const store = new Store({
   tab: 'discover',
@@ -35,6 +40,8 @@ const store = new Store({
   activePeerId: 2001,
   mobileChatOpen: false,
   inspectorOpen: false,
+  consent: initialConsent,
+  privacy: initialPrivacy,
   posts: seedPosts(),
   dialogs: seedDialogs(),
   messages: seedMessages(),
@@ -44,9 +51,13 @@ const store = new Store({
   metrics: {
     domMs: 0,
     idbMs: 0,
-    wasmMs: 0,
+    physicsWasmMs: 0,
+    mtprotoWasmMs: 0,
     handshakeMs: 0,
     rttMs: -1,
+    fcpMs: 0,
+    inpMs: -1,
+    paintMs: 0,
     fps: 0,
     cloudRecords: 0,
   },
@@ -54,9 +65,16 @@ const store = new Store({
   invitedBy: inviteParam,
 });
 
+// Content-hashed URLs for immutable caching & zero main-thread crypto competition.
+const physV = typeof __RB_PHYS_V__ === 'string' ? __RB_PHYS_V__ : 'dev';
+const mtV = typeof __RB_MT_V__ === 'string' ? __RB_MT_V__ : 'dev';
+const workerV = typeof __RB_WORKER_V__ === 'string' ? __RB_WORKER_V__ : 'dev';
+
+const physWasmUrl = new URL(`./physics_wasm.wasm?v=${physV}`, location.href).href;
+const mtWasmUrl = new URL(`./engine_wasm.wasm?v=${mtV}`, location.href).href;
+const workerUrl = new URL(`./mtproto.worker.js?v=${workerV}`, location.href);
+
 // Dedicated Web Worker isolates all MTProto 2.0 crypto, DH & WebSocket I/O from the 120Hz UI thread.
-const workerUrl = new URL('./mtproto.worker.js', location.href);
-const wasmUrl = new URL('./engine_wasm.wasm', location.href).href;
 const worker = new Worker(workerUrl, { type: 'module' });
 const sendWorker = (msg: WorkerIn) => worker.postMessage(msg);
 
@@ -67,25 +85,80 @@ store.patch({ metrics: { ...store.get().metrics, domMs: +(performance.now() - t0
 if (inviteParam) {
   app.showToast(`欢迎通过邀请码 ${inviteParam} 加入 Ribbon 丝带社区 🎀`);
 }
-if (postParam) {
+if (pageParam === 'privacy') {
+  requestAnimationFrame(() => void app.openPrivacy('policy'));
+} else if (postParam) {
   const found = store.get().posts.find((p) => p.id === postParam);
   if (found) requestAnimationFrame(() => app.openPostModal(found, false));
 }
 
-// 1. Stream-instantiate Rust/Wasm layout & spring physics engine in parallel
-PhysicsBridge.load(wasmUrl)
+// Optional, strictly local RAM-only PerformanceObserver (INP + FCP). Never uploaded; off by default.
+let perfObservers: PerformanceObserver[] = [];
+function syncLocalPerfObservers(enabled: boolean): void {
+  for (const o of perfObservers) o.disconnect();
+  perfObservers = [];
+  if (!enabled || typeof PerformanceObserver === 'undefined') return;
+  try {
+    const paintObs = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.name === 'first-contentful-paint') {
+          store.patch({ metrics: { ...store.get().metrics, fcpMs: +entry.startTime.toFixed(1) } });
+        }
+      }
+    });
+    paintObs.observe({ type: 'paint', buffered: true });
+    perfObservers.push(paintObs);
+  } catch {
+    // unsupported
+  }
+  try {
+    let worst = store.get().metrics.inpMs;
+    const evObs = new PerformanceObserver((list) => {
+      let changed = false;
+      for (const entry of list.getEntries()) {
+        const d = Math.round(entry.duration);
+        if (d > worst) {
+          worst = d;
+          changed = true;
+        }
+      }
+      if (changed) store.patch({ metrics: { ...store.get().metrics, inpMs: worst } });
+    });
+    evObs.observe({ type: 'event', buffered: true, durationThreshold: 16 } as PerformanceObserverInit);
+    perfObservers.push(evObs);
+  } catch {
+    // unsupported
+  }
+}
+syncLocalPerfObservers(initialConsent.localPerf);
+store.subscribe((st, changed) => {
+  if (changed.has('consent')) syncLocalPerfObservers(st.consent.localPerf);
+});
+
+// Auto-purge 1v1 E2EE local records when closing tab if the user opted in.
+window.addEventListener('pagehide', () => {
+  if (store.get().privacy.autoPurgeOnClose) {
+    void localDb.clearSecretMessages();
+  }
+});
+
+// 1. Stream-instantiate tiny `physics_wasm.wasm` on the main thread (~10 KB gzip, zero crypto/serde)
+PhysicsBridge.load(physWasmUrl)
   .then(({ bridge, ms }) => {
-    store.patch({ metrics: { ...store.get().metrics, wasmMs: ms } });
+    store.patch({ metrics: { ...store.get().metrics, physicsWasmMs: ms } });
     app.attachPhysics(bridge);
   })
   .catch((err) => {
-    console.error('Failed to load engine_wasm.wasm:', err);
-    app.showToast('Wasm 引擎加载失败，请确认已运行 npm run build');
+    console.error('Failed to load physics_wasm.wasm:', err);
+    app.showToast('Wasm 物理引擎加载失败，请确认已运行 npm run build');
   });
 
-// 2. Hydrate Local-First IndexedDB cache asynchronously without blocking first paint
+// 2. Enforce retention policy & hydrate Local-First IndexedDB cache asynchronously
 (async () => {
   const idbT0 = performance.now();
+  const retDays = store.get().privacy.retentionDays;
+  if (retDays > 0) await localDb.purgeOlderThan(retDays);
+
   const [savedProfile, savedPosts, savedMsgs] = await Promise.all([
     localDb.getProfile(),
     localDb.getAllPosts(),
@@ -120,16 +193,22 @@ PhysicsBridge.load(wasmUrl)
   });
 })();
 
-// 3. Boot MTProto 2.0 Web Worker (auto-try live /mtproto on localhost; instant embedded loopback on static hosts)
+// 3. Boot MTProto 2.0 Web Worker in parallel (auto-try live /mtproto on localhost; loopback on static hosts)
 const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
 const customWs = params.get('ws') || undefined;
 const wsUrl = customWs ?? (isLocal && location.port ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/mtproto` : undefined);
-sendWorker({ type: 'boot', wasmUrl, wsUrl, preferLoopback: !wsUrl });
+queueMicrotask(() => {
+  sendWorker({ type: 'boot', wasmUrl: mtWasmUrl, wsUrl, preferLoopback: !wsUrl });
+});
 
 worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
   const msg = ev.data;
   const st = store.get();
+  const persist = !st.privacy.ephemeralMode;
   switch (msg.type) {
+    case 'wasm_ready':
+      store.patch({ metrics: { ...st.metrics, mtprotoWasmMs: msg.ms } });
+      break;
     case 'conn_state':
       store.transitionConn(msg.state, { transport: msg.transport });
       if (msg.state === 'handshaking') {
@@ -145,7 +224,6 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
         metrics: { ...st.metrics, handshakeMs: msg.ms },
       });
       app.resetSecretInitCache();
-      // Replay any pending optimistic outbox items
       void localDb.getOutbox().then((items) => {
         for (const it of items) {
           if (it.kind === 'cloud') {
@@ -173,7 +251,7 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
         metrics: { ...st.metrics, cloudRecords: msg.cloudRecords },
       });
       const done = list.find((m) => m.randomId === msg.randomId);
-      if (done) {
+      if (done && persist) {
         void localDb.deleteMessage(`tmp-${msg.randomId}`);
         void localDb.saveMessage(done);
       }
@@ -198,7 +276,8 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
           : d
       );
       store.patch({ messages: { ...st.messages, [msg.peerId]: [...list, incoming] }, dialogs });
-      void localDb.saveMessage(incoming);
+      if (isActive) app.advanceWallpaper();
+      if (persist) void localDb.saveMessage(incoming);
       break;
     }
     case 'post_ack': {
@@ -208,9 +287,16 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
       store.patch({ posts, metrics: { ...st.metrics, cloudRecords: msg.cloudRecords } });
       break;
     }
-    case 'secret_ready':
-      store.patch({ secrets: { ...st.secrets, [msg.meta.chatId]: msg.meta } });
+    case 'secret_ready': {
+      const had = Boolean(st.secrets[msg.meta.chatId]);
+      const defTtl = st.privacy.defaultSecretTtl;
+      const meta = !had && defTtl > 0 && msg.meta.ttlSeconds === 0 ? { ...msg.meta, ttlSeconds: defTtl } : msg.meta;
+      store.patch({ secrets: { ...st.secrets, [meta.chatId]: meta } });
+      if (!had && defTtl > 0 && msg.meta.ttlSeconds === 0) {
+        sendWorker({ type: 'set_ttl', chatId: meta.chatId, ttlSeconds: defTtl });
+      }
       break;
+    }
     case 'secret_sent_ct': {
       const list = (st.messages[msg.chatId] ?? []).map((m) =>
         m.randomId === msg.randomId ? { ...m, ciphertextHex: msg.ciphertextHex } : m
@@ -231,7 +317,7 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
           : st.secrets,
       });
       const done = list.find((m) => m.randomId === msg.randomId);
-      if (done) void localDb.saveMessage(done);
+      if (done && persist) void localDb.saveMessage(done);
       break;
     }
     case 'secret_new': {
@@ -260,7 +346,7 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
       );
       store.patch({ messages: { ...st.messages, [msg.chatId]: [...list, incoming] }, dialogs });
       if (isActive) app.advanceWallpaper();
-      void localDb.saveMessage(incoming);
+      if (persist) void localDb.saveMessage(incoming);
       break;
     }
     case 'secret_ttl': {

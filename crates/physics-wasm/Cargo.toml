@@ -1,0 +1,12 @@
+[package]
+name = "physics-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Ultra-tiny main-thread Wasm module: strictly zero crypto, serde, or JS glue.
+[dependencies]
+layout-physics.workspace = true

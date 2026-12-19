@@ -8,7 +8,6 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-layout-physics.workspace = true
 mtproto-core.workspace = true
 mtproto-tl.workspace = true
 serde.workspace = true

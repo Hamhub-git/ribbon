@@ -769,6 +769,7 @@ pub struct WallpaperEngine {
     pub phase: Spring,
     pub colors: [[f32; 3]; 4],
     pub rgba: Vec<u8>,
+    pub version: u32,
     dirty: bool,
 }
 
@@ -783,6 +784,7 @@ impl Default for WallpaperEngine {
                 [235.0, 243.0, 255.0],
             ],
             rgba: vec![255u8; WP_SIZE * WP_SIZE * 4],
+            version: 0,
             dirty: true,
         }
     }
@@ -820,6 +822,7 @@ impl WallpaperEngine {
         };
         if active || self.dirty {
             self.render();
+            self.version = self.version.wrapping_add(1);
             self.dirty = false;
         }
         active

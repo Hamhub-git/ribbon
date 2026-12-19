@@ -7,6 +7,15 @@ import { drawParticles } from './wallpaper';
 const META_H = 82;
 const FONT_TITLE = '600 13.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
 const FONT_SUB = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+const MAX_ART_CACHE = 48;
+const MAX_TEXT_CACHE = 128;
+
+interface CachedText {
+  titleLines: string[];
+  authorLabel: string;
+  likeText: string;
+  likeW: number;
+}
 
 export interface FeedCallbacks {
   onOpenPost(post: Post): void;
@@ -26,6 +35,8 @@ export class FeedCanvas {
   private dpr = 1;
   private cb: FeedCallbacks;
   private lastPalette: Palette | null = null;
+  private artCache = new Map<string, HTMLCanvasElement>();
+  private textCache = new Map<string, CachedText>();
 
   private dragging = false;
   private moved = false;
@@ -71,6 +82,10 @@ export class FeedCanvas {
     const ndpr = Math.min(window.devicePixelRatio || 1, 2);
     if (palette) this.lastPalette = palette;
     const changed = nw !== this.width || nh !== this.height || ndpr !== this.dpr;
+    if (ndpr !== this.dpr) {
+      this.artCache.clear();
+      this.textCache.clear();
+    }
     this.width = nw;
     this.height = nh;
     this.dpr = ndpr;
@@ -228,16 +243,29 @@ export class FeedCanvas {
       ctx.scale(scale, scale);
       ctx.translate(-w * 0.5, -h * 0.5);
 
-      // Soft Canvas elevation shadow (zero CSS box-shadow animation)
-      ctx.save();
-      ctx.shadowColor = palette.mode === 'dark' ? 'rgba(0,0,0,0.42)' : 'rgba(62,32,52,0.09)';
-      ctx.shadowBlur = 12 + hover * 16;
-      ctx.shadowOffsetY = 4 + hover * 6;
-      ctx.fillStyle = palette.surface;
-      ctx.beginPath();
-      ctx.roundRect(0, 0, w, h, 16);
-      ctx.fill();
-      ctx.restore();
+      // Lightweight card fill; only apply Canvas shadowBlur on the hovered card (keeps scroll 120Hz)
+      if (hover > 0.04) {
+        ctx.save();
+        ctx.shadowColor = palette.mode === 'dark' ? 'rgba(0,0,0,0.44)' : 'rgba(62,32,52,0.13)';
+        ctx.shadowBlur = 10 + hover * 16;
+        ctx.shadowOffsetY = 4 + hover * 6;
+        ctx.fillStyle = palette.surface;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, w, h, 16);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        if (palette.mode === 'light') {
+          ctx.fillStyle = 'rgba(62,32,52,0.045)';
+          ctx.beginPath();
+          ctx.roundRect(0, 2, w, h, 16);
+          ctx.fill();
+        }
+        ctx.fillStyle = palette.surface;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, w, h, 16);
+        ctx.fill();
+      }
 
       // Clip card interior
       ctx.save();
@@ -245,19 +273,20 @@ export class FeedCanvas {
       ctx.roundRect(0, 0, w, h, 16);
       ctx.clip();
 
-      drawPostArtwork(ctx, post, 0, 0, w, mediaH, () => this.cb.onWake());
+      const artBitmap = this.getArtworkBitmap(post, w, mediaH);
+      ctx.drawImage(artBitmap, 0, 0, w, mediaH);
 
-      // Metadata footer
+      // Metadata footer (cached wrapped lines — zero measureText during scrolling)
       ctx.fillStyle = palette.surface;
       ctx.fillRect(0, mediaH, w, META_H);
 
+      const tc = this.getCachedText(ctx, post, w);
       ctx.font = FONT_TITLE;
       ctx.fillStyle = palette.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      const lines = wrapTextLines(ctx, post.title, w - 24, 2);
-      for (let li = 0; li < lines.length; li++) {
-        ctx.fillText(lines[li], 12, mediaH + 10 + li * 17.5);
+      for (let li = 0; li < tc.titleLines.length; li++) {
+        ctx.fillText(tc.titleLines[li], 12, mediaH + 10 + li * 17.5);
       }
 
       // Bottom author + like + share row
@@ -275,17 +304,13 @@ export class FeedCanvas {
       ctx.font = FONT_SUB;
       ctx.fillStyle = palette.text2;
       ctx.textAlign = 'left';
-      const maxAuthorW = Math.max(40, w - 108);
-      const authorLabel = wrapTextLines(ctx, post.author, maxAuthorW, 1)[0];
-      ctx.fillText(authorLabel, 31, rowY + 0.5);
+      ctx.fillText(tc.authorLabel, 31, rowY + 0.5);
 
       // Like count + heart icon
-      const likeText = post.likes >= 1000 ? `${(post.likes / 1000).toFixed(1)}k` : String(post.likes);
       ctx.textAlign = 'right';
       ctx.fillStyle = post.liked ? palette.accent : palette.text3;
-      ctx.fillText(likeText, w - 34, rowY + 0.5);
-      const tw = ctx.measureText(likeText).width;
-      const hx = w - 38 - tw - 6;
+      ctx.fillText(tc.likeText, w - 34, rowY + 0.5);
+      const hx = w - 38 - tc.likeW - 6;
       drawMiniHeart(ctx, hx, rowY, post.liked, post.liked ? palette.accent : palette.text3);
 
       // Share icon
@@ -327,6 +352,53 @@ export class FeedCanvas {
 
     // Burst particles overlay
     drawParticles(ctx, this.bridge.particles(), palette.particles);
+  }
+
+  private getArtworkBitmap(post: Post, w: number, h: number): HTMLCanvasElement {
+    const pw = Math.max(1, Math.round(w * this.dpr));
+    const ph = Math.max(1, Math.round(h * this.dpr));
+    const key = `${post.id}:${pw}x${ph}:${post.palette}:${post.imageDataUrl ? post.imageDataUrl.length : 0}:${post.tag}`;
+    const hit = this.artCache.get(key);
+    if (hit) {
+      // Refresh LRU recency
+      this.artCache.delete(key);
+      this.artCache.set(key, hit);
+      return hit;
+    }
+    const off = document.createElement('canvas');
+    off.width = pw;
+    off.height = ph;
+    const octx = off.getContext('2d', { alpha: false })!;
+    octx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    drawPostArtwork(octx, post, 0, 0, w, h, () => {
+      this.artCache.delete(key);
+      this.cb.onWake();
+    });
+    if (this.artCache.size >= MAX_ART_CACHE) {
+      const oldest = this.artCache.keys().next().value;
+      if (oldest !== undefined) this.artCache.delete(oldest);
+    }
+    this.artCache.set(key, off);
+    return off;
+  }
+
+  private getCachedText(ctx: CanvasRenderingContext2D, post: Post, w: number): CachedText {
+    const key = `${post.id}:${Math.round(w)}:${post.likes}`;
+    const hit = this.textCache.get(key);
+    if (hit) return hit;
+    ctx.font = FONT_TITLE;
+    const titleLines = wrapTextLines(ctx, post.title, w - 24, 2);
+    ctx.font = FONT_SUB;
+    const authorLabel = wrapTextLines(ctx, post.author, Math.max(40, w - 108), 1)[0];
+    const likeText = post.likes >= 1000 ? `${(post.likes / 1000).toFixed(1)}k` : String(post.likes);
+    const likeW = ctx.measureText(likeText).width;
+    const entry = { titleLines, authorLabel, likeText, likeW };
+    if (this.textCache.size >= MAX_TEXT_CACHE) {
+      const oldest = this.textCache.keys().next().value;
+      if (oldest !== undefined) this.textCache.delete(oldest);
+    }
+    this.textCache.set(key, entry);
+    return entry;
   }
 }
 

@@ -1,5 +1,6 @@
 import type { ThemeMode } from '../theme';
-import type { SecretChatMeta, TransportMode, WireEvent } from '../worker/protocol';
+import type { TransportMode, WireEvent, SecretChatMeta } from '../worker/protocol';
+import type { ConsentState, PrivacySettings } from './privacy';
 
 export type NavTab = 'discover' | 'chats' | 'profile';
 export type ConnState = 'booting' | 'handshaking' | 'ready' | 'reconnecting';
@@ -64,9 +65,13 @@ export interface UserProfile {
 export interface BootMetrics {
   domMs: number;
   idbMs: number;
-  wasmMs: number;
+  physicsWasmMs: number;
+  mtprotoWasmMs: number;
   handshakeMs: number;
   rttMs: number;
+  fcpMs: number;
+  inpMs: number;
+  paintMs: number;
   fps: number;
   cloudRecords: number;
 }
@@ -84,6 +89,8 @@ export interface AppState {
   activePeerId: number;
   mobileChatOpen: boolean;
   inspectorOpen: boolean;
+  consent: ConsentState;
+  privacy: PrivacySettings;
   posts: Post[];
   dialogs: Dialog[];
   messages: Record<number, ChatMessage[]>;

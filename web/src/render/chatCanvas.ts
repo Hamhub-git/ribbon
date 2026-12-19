@@ -13,6 +13,8 @@ interface MeasuredMsg {
   lines: string[];
   showSender: boolean;
   dayLabel: string;
+  clock: string;
+  clockW: number;
   bw: number;
   bh: number;
   grouped: boolean;
@@ -38,6 +40,7 @@ export class ChatCanvas {
   private dpr = 1;
   private cb: ChatCanvasCallbacks;
   private lastPalette: Palette | null = null;
+  private measureCache = new Map<string, MeasuredMsg>();
 
   private dragging = false;
   private moved = false;
@@ -102,6 +105,23 @@ export class ChatCanvas {
       const hasDate = day !== prevDay;
       prevDay = day;
 
+      const key = `${m.id}:${Math.round(maxBubble)}:${Math.round(this.width)}:${m.text.length}:${m.liked ? 1 : 0}:${m.ttl ?? 0}:${m.date}:${m.isOut ? 1 : 0}:${m.isSystem ? 1 : 0}:${this.kind}:${hasDate ? 1 : 0}:${prev?.sender ?? ''}:${prev?.isOut ? 1 : 0}:${prev ? m.date - prev.date < 300 : 0}`;
+      const cached = this.measureCache.get(key);
+      if (cached) {
+        this.measured.push(cached);
+        const anim = animateLast && i === this.messages.length - 1 ? 1 : 0;
+        this.bridge?.e.chat_push(
+          m.isOut ? 1 : 0,
+          m.isSystem ? 1 : 0,
+          cached.grouped ? 1 : 0,
+          hasDate ? 1 : 0,
+          cached.bw,
+          cached.bh,
+          anim
+        );
+        continue;
+      }
+
       if (m.isSystem) {
         ctx.font = FONT_SYS;
         const lines = wrapTextLines(ctx, m.text, Math.min(460, this.width - 56), 4);
@@ -109,7 +129,9 @@ export class ChatCanvas {
         for (const l of lines) lw = Math.max(lw, ctx.measureText(l).width);
         const bw = Math.ceil(lw + 24);
         const bh = lines.length * 16 + 12;
-        this.measured.push({ lines, showSender: false, dayLabel: day, bw, bh, grouped: false });
+        const entry: MeasuredMsg = { lines, showSender: false, dayLabel: day, clock: '', clockW: 0, bw, bh, grouped: false };
+        this.cacheMeasured(key, entry);
+        this.measured.push(entry);
         this.bridge?.e.chat_push(0, 1, 0, hasDate ? 1 : 0, bw, bh, 0);
         continue;
       }
@@ -133,6 +155,9 @@ export class ChatCanvas {
         maxLineW = Math.max(maxLineW, ctx.measureText(m.sender).width);
       }
 
+      const clock = formatClock(m.date);
+      ctx.font = FONT_META;
+      const clockW = ctx.measureText(clock).width;
       const metaW = (m.isOut ? 56 : 40) + (this.kind === 'secret' ? 12 : 0) + (m.ttl ? 28 : 0);
       const bw = Math.max(Math.min(maxBubble, Math.ceil(Math.max(maxLineW, metaW) + 26)), metaW + 30);
       const bh =
@@ -142,13 +167,23 @@ export class ChatCanvas {
         14 +
         (m.liked ? 18 : 0);
 
-      this.measured.push({ lines, showSender, dayLabel: day, bw, bh, grouped });
+      const entry: MeasuredMsg = { lines, showSender, dayLabel: day, clock, clockW, bw, bh, grouped };
+      this.cacheMeasured(key, entry);
+      this.measured.push(entry);
       const anim = animateLast && i === this.messages.length - 1 ? 1 : 0;
       this.bridge?.e.chat_push(m.isOut ? 1 : 0, 0, grouped ? 1 : 0, hasDate ? 1 : 0, bw, bh, anim);
     }
 
     this.bridge?.e.chat_layout(this.width, this.height, stickBottom ? 1 : 0, immediate ? 1 : 0);
     this.cb.onWake();
+  }
+
+  private cacheMeasured(key: string, entry: MeasuredMsg): void {
+    if (this.measureCache.size >= 400) {
+      const oldest = this.measureCache.keys().next().value;
+      if (oldest !== undefined) this.measureCache.delete(oldest);
+    }
+    this.measureCache.set(key, entry);
   }
 
   private bindEvents(): void {
@@ -296,10 +331,13 @@ export class ChatCanvas {
         ? [rBig, mm.grouped ? 8 : rBig, rTail, rBig]
         : [mm.grouped ? 8 : rBig, rBig, rBig, rTail];
 
-      ctx.save();
-      ctx.shadowColor = palette.mode === 'dark' ? 'rgba(0,0,0,0.32)' : 'rgba(56,28,48,0.08)';
-      ctx.shadowBlur = 8;
-      ctx.shadowOffsetY = 2;
+      // Crisp Telegram-style flat bubble with 1px grounded bottom edge (zero per-frame shadowBlur)
+      if (!m.isOut && palette.mode === 'light') {
+        ctx.fillStyle = 'rgba(56,28,48,0.06)';
+        ctx.beginPath();
+        ctx.roundRect(0, 1.5, w, h, radii);
+        ctx.fill();
+      }
       if (m.isOut) {
         const g = ctx.createLinearGradient(0, 0, w, h);
         g.addColorStop(0, isE2ee ? palette.bubbleOutE2eeA : palette.bubbleOutA);
@@ -311,7 +349,6 @@ export class ChatCanvas {
       ctx.beginPath();
       ctx.roundRect(0, 0, w, h, radii);
       ctx.fill();
-      ctx.restore();
 
       if (!m.isOut) {
         ctx.strokeStyle = palette.line;
@@ -363,13 +400,12 @@ export class ChatCanvas {
         mx -= 16;
       }
 
-      const clock = formatClock(m.date);
       ctx.font = FONT_META;
       ctx.fillStyle = metaColor;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(clock, mx, my);
-      mx -= ctx.measureText(clock).width + 5;
+      ctx.fillText(mm.clock, mx, my);
+      mx -= mm.clockW + 5;
 
       if (isE2ee) {
         drawMiniLock(ctx, mx - 3.5, my, metaColor);

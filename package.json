@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Ribbon — ultra-fast MTProto 2.0 + Wasm/Canvas social community & E2EE messenger",
   "scripts": {
-    "build:wasm": "cargo build -p engine-wasm --target wasm32-unknown-unknown --release",
+    "build:wasm": "cargo build -p physics-wasm -p engine-wasm --target wasm32-unknown-unknown --release",
     "build:web": "node web/build.mjs",
     "build": "npm run build:wasm && npm run build:web",
     "typecheck": "tsc --noEmit",

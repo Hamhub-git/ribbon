@@ -369,7 +369,7 @@ self.onmessage = (ev: MessageEvent<WorkerIn>) => {
                   for (const f of r2.frames_b64) sendFrame(f);
                 }, 40);
               }
-            }, 650) as unknown as number
+            }, 350) as unknown as number
           );
         }
         break;

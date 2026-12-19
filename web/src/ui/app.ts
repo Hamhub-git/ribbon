@@ -2,15 +2,7 @@ import { ChatCanvas } from '../render/chatCanvas';
 import { FeedCanvas } from '../render/feedCanvas';
 import { renderIdenticon } from '../render/identicon';
 import { drawPostArtwork } from '../render/artwork';
-import {
-  buildShareUrl,
-  downloadCanvasPng,
-  renderPostShareCard,
-  renderProfileShareCard,
-  shareToTelegram,
-  shareToX,
-  type ShareFormat,
-} from '../render/shareCard';
+import type { ShareFormat } from '../render/shareCard';
 import {
   formatClock,
   totalUnread,
@@ -22,12 +14,28 @@ import {
   type Store,
 } from '../store/fsm';
 import { localDb } from '../store/idb';
-import { TAGS } from '../store/seed';
+import { coarseToday, saveConsent } from '../store/privacy';
+import { seedMessages, TAGS } from '../store/seed';
 import { applyTheme, ART_PALETTES, getPalette } from '../theme';
 import type { PhysicsBridge } from '../wasm/physics';
-import type { WorkerIn } from '../worker/protocol';
+import type { WireEvent, WorkerIn } from '../worker/protocol';
 import { clear, el, icon, ICONS, randomIdStr } from './dom';
+import type { PrivacyTab } from './privacy';
 import { haptic, invokeTauri, isTauri, runtimeLabel, syncTgHeader } from './tma';
+
+let shareModPromise: Promise<typeof import('../render/shareCard')> | null = null;
+function loadShareCard() {
+  if (!shareModPromise) shareModPromise = import('../render/shareCard');
+  return shareModPromise;
+}
+
+function makeShareUrl(params: { post?: string; invite?: string }): string {
+  const u = new URL(window.location.href.split('#')[0]);
+  u.search = '';
+  if (params.post) u.searchParams.set('post', params.post);
+  if (params.invite) u.searchParams.set('invite', params.invite);
+  return u.toString();
+}
 
 const SPRING_NAV = 0;
 const SPRING_MODAL = 1;
@@ -75,12 +83,16 @@ export class RibbonApp {
   private inspectorFsm!: HTMLElement;
   private btnLoopback!: HTMLButtonElement;
   private btnWs!: HTMLButtonElement;
+  private consentBar!: HTMLElement;
   private toastEl!: HTMLElement;
   private toastTimer = 0;
 
   private lastRenderedTab: NavTab | null = null;
   private lastRenderedPeer = 0;
   private lastWallpaperKey = '';
+  private lastWireHead: WireEvent | null = null;
+  private paintSampleSum = 0;
+  private paintSampleCnt = 0;
   private initializedSecrets = new Set<number>();
 
   constructor(root: HTMLElement, store: Store, sendWorker: (msg: WorkerIn) => void) {
@@ -91,7 +103,7 @@ export class RibbonApp {
     this.buildShell();
     this.bindResize();
     this.store.subscribe((st, changed) => this.onStateChange(st, changed));
-    this.onStateChange(this.store.get(), new Set(['tab', 'theme', 'dialogs', 'posts', 'activePeerId', 'conn']));
+    this.onStateChange(this.store.get(), new Set(['tab', 'theme', 'dialogs', 'posts', 'activePeerId', 'conn', 'consent']));
 
     // Periodic TTL self-destruct sweep & countdown refresh
     window.setInterval(() => this.sweepExpiredMessages(), 1000);
@@ -134,8 +146,14 @@ export class RibbonApp {
       const fps = Math.round((this.frameCount * 1000) / (now - this.fpsT0));
       this.frameCount = 0;
       this.fpsT0 = now;
-      if (this.store.get().inspectorOpen && this.store.get().metrics.fps !== fps) {
-        this.store.patch({ metrics: { ...this.store.get().metrics, fps } });
+      if (this.store.get().consent.localPerf && this.store.get().inspectorOpen) {
+        const avgPaint = this.paintSampleCnt > 0 ? +(this.paintSampleSum / this.paintSampleCnt).toFixed(2) : this.store.get().metrics.paintMs;
+        this.paintSampleSum = 0;
+        this.paintSampleCnt = 0;
+        const curM = this.store.get().metrics;
+        if (curM.fps !== fps || curM.paintMs !== avgPaint) {
+          this.store.patch({ metrics: { ...curM, fps, paintMs: avgPaint } });
+        }
       }
     }
 
@@ -172,10 +190,16 @@ export class RibbonApp {
 
     const st = this.store.get();
     const palette = getPalette(st.theme);
+    const measurePaint = st.consent.localPerf;
+    const pt0 = measurePaint ? performance.now() : 0;
     if (st.tab === 'discover') {
       this.feedCanvas.render(palette);
     } else if (st.tab === 'chats') {
       this.chatCanvas.render(palette);
+    }
+    if (measurePaint && (st.tab === 'discover' || st.tab === 'chats')) {
+      this.paintSampleSum += performance.now() - pt0;
+      this.paintSampleCnt++;
     }
 
     if (activeMask !== 0) {
@@ -244,6 +268,17 @@ export class RibbonApp {
       onClick: () => this.toggleTheme(),
     });
 
+    const privacyBtn = el(
+      'button',
+      {
+        className: 'rb-icon-btn rb-rail-extra press',
+        title: '隐私政策与数据最小化',
+        'aria-label': '隐私与数据安全',
+        onClick: () => void this.openPrivacy('policy'),
+      },
+      icon(ICONS.shield, 18)
+    );
+
     const protoBtn = el(
       'button',
       {
@@ -255,7 +290,7 @@ export class RibbonApp {
       icon(ICONS.activity, 19)
     );
 
-    const rail = el('aside', { className: 'rb-rail' }, brand, nav, el('div', { className: 'rb-rail-spacer' }), this.themeBtn, protoBtn);
+    const rail = el('aside', { className: 'rb-rail' }, brand, nav, el('div', { className: 'rb-rail-spacer' }), privacyBtn, this.themeBtn, protoBtn);
 
     // 2. Chat sidebar
     const search = el('input', {
@@ -505,9 +540,41 @@ export class RibbonApp {
       drawer
     );
 
+    this.consentBar = el(
+      'div',
+      { className: 'rb-consent-bar', role: 'region', 'aria-label': 'Cookie 与埋点告知', 'data-show': '0', hidden: true },
+      el(
+        'div',
+        { style: { flex: '1', minWidth: '220px', fontSize: '12.5px', color: 'var(--text-2)', lineHeight: '1.5' } },
+        el('strong', { style: { color: 'var(--text)' } }, '0 追踪 Cookie · 0 第三方埋点：'),
+        'Ribbon 仅使用严格必要的本地存储（主题、离线缓存与仅存本机的 1v1 E2EE 记录）。',
+        el('button', {
+          style: { color: 'var(--accent)', fontWeight: '600', display: 'inline', textDecoration: 'underline', marginLeft: '4px' },
+          onClick: () => void this.openPrivacy('policy'),
+        }, '阅读隐私政策')
+      ),
+      el(
+        'div',
+        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+        el('button', {
+          className: 'rb-btn-soft press',
+          onClick: () => void this.openPrivacy('cookies'),
+        }, '自定义 / 审计'),
+        el('button', {
+          className: 'rb-btn-primary press',
+          onClick: () => {
+            const next = { v: 1 as const, necessary: true as const, localPerf: false, updatedAt: coarseToday() };
+            saveConsent(next);
+            this.store.patch({ consent: next });
+            this.showToast('已确认：仅保留严格必要存储');
+          },
+        }, '仅保留必要')
+      )
+    );
+
     this.toastEl = el('div', { className: 'rb-toast fade', role: 'status', 'aria-live': 'polite' });
 
-    this.root.append(rail, this.sidebar, this.main, this.backdrop, this.drawerWrap, this.toastEl);
+    this.root.append(rail, this.sidebar, this.main, this.backdrop, this.drawerWrap, this.consentBar, this.toastEl);
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -623,11 +690,11 @@ export class RibbonApp {
       this.unreadBadge.textContent = u > 99 ? '99+' : String(u);
     }
 
-    if (changed.has('dialogs') || changed.has('dialogFilter') || changed.has('dialogQuery') || changed.has('activePeerId')) {
+    if (changed.has('dialogs') || changed.has('dialogFilter') || changed.has('dialogQuery') || changed.has('activePeerId') || changed.has('privacy')) {
       this.renderDialogs();
     }
 
-    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport')) {
+    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport') || changed.has('privacy')) {
       this.renderTopbar();
       this.syncWallpaperPalette();
     }
@@ -645,12 +712,25 @@ export class RibbonApp {
 
     if (changed.has('inspectorOpen')) {
       this.drawerWrap.dataset.open = st.inspectorOpen ? '1' : '0';
-      if (st.inspectorOpen) this.renderInspector();
-    } else if (st.inspectorOpen && (changed.has('wire') || changed.has('conn') || changed.has('metrics') || changed.has('authKeyId'))) {
-      this.renderInspector();
+      if (st.inspectorOpen) this.renderInspector(true);
+    } else if (st.inspectorOpen && (changed.has('wire') || changed.has('conn') || changed.has('metrics') || changed.has('authKeyId') || changed.has('consent'))) {
+      this.renderInspector(changed.has('wire'));
     }
 
-    if (st.tab === 'profile' && (changed.has('profile') || changed.has('metrics') || changed.has('posts') || changed.has('messages'))) {
+    if (changed.has('consent')) {
+      const show = st.consent.updatedAt === null;
+      if (show) {
+        this.consentBar.hidden = false;
+        requestAnimationFrame(() => { this.consentBar.dataset.show = '1'; });
+      } else {
+        this.consentBar.dataset.show = '0';
+        window.setTimeout(() => {
+          if (this.store.get().consent.updatedAt !== null) this.consentBar.hidden = true;
+        }, 260);
+      }
+    }
+
+    if (st.tab === 'profile' && (changed.has('profile') || changed.has('metrics') || changed.has('posts') || changed.has('messages') || changed.has('privacy') || changed.has('consent'))) {
       this.renderProfileView();
     }
 
@@ -856,7 +936,7 @@ export class RibbonApp {
   }
 
   private buildProtoPill(st: AppState): HTMLButtonElement {
-    const label =
+    const base =
       st.conn === 'ready'
         ? st.transport === 'websocket'
           ? 'MTProto 2.0 · WS'
@@ -864,6 +944,7 @@ export class RibbonApp {
         : st.conn === 'handshaking'
         ? 'DH 握手中…'
         : '启动中…';
+    const label = st.privacy.ephemeralMode ? `${base} · 无痕` : base;
     const dotColor = st.conn === 'ready' ? '#22c55e' : '#f59e0b';
     return el(
       'button',
@@ -934,7 +1015,7 @@ export class RibbonApp {
           el(
             'div',
             { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-            el('span', { className: 'rb-dlg-sub', style: { flex: '1' } }, d.lastText),
+            el('span', { className: 'rb-dlg-sub', style: { flex: '1' } }, isE2ee && st.privacy.hidePreviewInList ? '🔒 端到端加密消息' : d.lastText),
             d.unread > 0 ? el('span', { className: 'rb-dlg-unread' }, String(d.unread)) : null
           )
         )
@@ -996,15 +1077,17 @@ export class RibbonApp {
     this.bridge?.e.wallpaper_advance();
     this.wake();
 
-    // Local-First persistence + optimistic outbox queue
-    void localDb.saveMessage(optimistic);
-    void localDb.enqueueOutbox({
-      randomId: rid,
-      peerId: dlg.id,
-      kind: dlg.kind === 'secret' ? 'secret' : 'cloud',
-      text,
-      createdAt: Date.now(),
-    });
+    // Local-First persistence + optimistic outbox queue (skipped in RAM-only ephemeral mode)
+    if (!st.privacy.ephemeralMode) {
+      void localDb.saveMessage(optimistic);
+      void localDb.enqueueOutbox({
+        randomId: rid,
+        peerId: dlg.id,
+        kind: dlg.kind === 'secret' ? 'secret' : 'cloud',
+        text,
+        createdAt: Date.now(),
+      });
+    }
 
     if (dlg.kind === 'secret') {
       this.sendWorker({ type: 'send_secret', chatId: dlg.id, randomId: rid, text });
@@ -1024,9 +1107,10 @@ export class RibbonApp {
     haptic('light');
     const liked = !post.liked;
     const updated: Post = { ...post, liked, likes: post.likes + (liked ? 1 : -1) };
-    const posts = this.store.get().posts.map((p) => (p.id === post.id ? updated : p));
+    const st = this.store.get();
+    const posts = st.posts.map((p) => (p.id === post.id ? updated : p));
     this.store.patch({ posts });
-    void localDb.savePost(updated);
+    if (!st.privacy.ephemeralMode) void localDb.savePost(updated);
     if (liked && this.bridge) {
       this.bridge.e.particles_burst(x, y, 14, 0);
       this.wake();
@@ -1040,7 +1124,7 @@ export class RibbonApp {
     const st = this.store.get();
     const list = (st.messages[msg.peerId] ?? []).map((m) => (m.id === msg.id ? updated : m));
     this.store.patch({ messages: { ...st.messages, [msg.peerId]: list } });
-    void localDb.saveMessage(updated);
+    if (!st.privacy.ephemeralMode) void localDb.saveMessage(updated);
     if (liked && this.bridge) {
       this.bridge.e.particles_burst(x, y, 12, 0);
       this.wake();
@@ -1083,6 +1167,7 @@ export class RibbonApp {
     clear(this.modalBox);
     content.forEach((n) => this.modalBox.appendChild(n));
     this.modalOpen = true;
+    this.consentBar.dataset.show = '0';
     this.backdrop.hidden = false;
     this.backdrop.dataset.open = '1';
     if (this.bridge && !this.reducedMotion) {
@@ -1101,6 +1186,10 @@ export class RibbonApp {
 
   private closeModal(): void {
     this.modalOpen = false;
+    if (this.store.get().consent.updatedAt === null) {
+      this.consentBar.hidden = false;
+      this.consentBar.dataset.show = '1';
+    }
     this.backdrop.dataset.open = '0';
     if (this.bridge && !this.reducedMotion) {
       this.bridge.e.spring_set(SPRING_MODAL, 0);
@@ -1112,8 +1201,35 @@ export class RibbonApp {
     }
   }
 
+  async openPrivacy(tab: PrivacyTab = 'policy'): Promise<void> {
+    const mod = await import('./privacy');
+    mod.openPrivacyModal(
+      {
+        showModal: (nodes) => this.openModal(nodes),
+        closeModal: () => this.closeModal(),
+        toast: (text) => this.showToast(text),
+        onClearedSecrets: () => {
+          const st = this.store.get();
+          const seeds = seedMessages();
+          const nextMsgs: Record<number, ChatMessage[]> = { ...st.messages };
+          for (const d of st.dialogs) {
+            if (d.kind === 'secret') {
+              nextMsgs[d.id] = (seeds[d.id] ?? []).filter((m) => m.isSystem);
+            }
+          }
+          const nextDialogs = st.dialogs.map((d) =>
+            d.kind === 'secret' ? { ...d, lastText: '本地私密记录已清空', unread: 0 } : d
+          );
+          this.store.patch({ messages: nextMsgs, dialogs: nextDialogs });
+        },
+      },
+      this.store,
+      tab
+    );
+  }
+
   openPostModal(post: Post, startInShare: boolean): void {
-    const shareUrl = buildShareUrl({ post: post.id, invite: this.store.get().profile.inviteCode });
+    const shareUrl = makeShareUrl({ post: post.id, invite: this.store.get().profile.inviteCode });
     const header = el(
       'div',
       { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' } },
@@ -1141,7 +1257,9 @@ export class RibbonApp {
 
     const sharePreview = el('canvas', { style: { width: '100%', borderRadius: '14px', border: '1px solid var(--line)', display: 'block' } });
     let format: ShareFormat = 'landscape';
-    const redrawShare = () => renderPostShareCard(sharePreview, post, shareUrl, format);
+    const redrawShare = () => {
+      void loadShareCard().then((sc) => sc.renderPostShareCard(sharePreview, post, shareUrl, format));
+    };
 
     const detailPane = el(
       'div',
@@ -1235,17 +1353,19 @@ export class RibbonApp {
         el('button', {
           className: 'rb-btn-primary press',
           onClick: () => {
-            downloadCanvasPng(sharePreview, `ribbon-post-${post.id}-${format}.png`);
-            this.showToast('已下载高清推广卡片 PNG');
+            void loadShareCard().then((sc) => {
+              sc.downloadCanvasPng(sharePreview, `ribbon-post-${post.id}-${format}.png`);
+              this.showToast('已下载高清推广卡片 PNG');
+            });
           },
         }, icon(ICONS.download, 15), '下载 PNG'),
         el('button', {
           className: 'rb-btn-soft press',
-          onClick: () => shareToX(shareText, shareUrl),
+          onClick: () => void loadShareCard().then((sc) => sc.shareToX(shareText, shareUrl)),
         }, '发到 X (Twitter)'),
         el('button', {
           className: 'rb-btn-soft press',
-          onClick: () => shareToTelegram(shareText, shareUrl),
+          onClick: () => void loadShareCard().then((sc) => sc.shareToTelegram(shareText, shareUrl)),
         }, '发到 Telegram'),
         el('button', {
           className: 'rb-btn-soft press',
@@ -1270,9 +1390,9 @@ export class RibbonApp {
 
   private openProfileShareModal(): void {
     const p = this.store.get().profile;
-    const url = buildShareUrl({ invite: p.inviteCode });
-    const cv = el('canvas', { style: { width: '100%', borderRadius: '14px', border: '1px solid var(--line)', display: 'block', marginBottom: '12px' } });
-    renderProfileShareCard(cv, p, url);
+    const url = makeShareUrl({ invite: p.inviteCode });
+    const cv = el('canvas', { style: { width: '100%', aspectRatio: '1200 / 630', borderRadius: '14px', border: '1px solid var(--line)', display: 'block', marginBottom: '12px' } });
+    void loadShareCard().then((sc) => sc.renderProfileShareCard(cv, p, url));
     const text = `来 Ribbon 丝带社区找 ${p.displayName} 玩吧！邀请码 ${p.inviteCode} · Rust/Wasm 极速秒开 + 1v1 默认 E2EE 🎀`;
     this.openModal([
       el(
@@ -1285,9 +1405,9 @@ export class RibbonApp {
       el(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: '8px' } },
-        el('button', { className: 'rb-btn-primary press', onClick: () => { downloadCanvasPng(cv, `ribbon-invite-${p.inviteCode}.png`); this.showToast('已下载邀请卡片 PNG'); } }, icon(ICONS.download, 15), '下载 PNG'),
-        el('button', { className: 'rb-btn-soft press', onClick: () => shareToX(text, url) }, '发到 X'),
-        el('button', { className: 'rb-btn-soft press', onClick: () => shareToTelegram(text, url) }, '发到 Telegram'),
+        el('button', { className: 'rb-btn-primary press', onClick: () => void loadShareCard().then((sc) => { sc.downloadCanvasPng(cv, `ribbon-invite-${p.inviteCode}.png`); this.showToast('已下载邀请卡片 PNG'); }) }, icon(ICONS.download, 15), '下载 PNG'),
+        el('button', { className: 'rb-btn-soft press', onClick: () => void loadShareCard().then((sc) => sc.shareToX(text, url)) }, '发到 X'),
+        el('button', { className: 'rb-btn-soft press', onClick: () => void loadShareCard().then((sc) => sc.shareToTelegram(text, url)) }, '发到 Telegram'),
         el('button', { className: 'rb-btn-soft press', onClick: async () => { await navigator.clipboard?.writeText(url).catch(() => {}); this.showToast('已复制邀请链接'); } }, icon(ICONS.copy, 15), '复制链接')
       ),
     ]);
@@ -1309,6 +1429,11 @@ export class RibbonApp {
       onChange: () => {
         const file = fileIn.files?.[0];
         if (!file) return;
+        if (file.size > 10 * 1024 * 1024) {
+          this.showToast('图片超过 10 MB 限制，请选择更小的文件');
+          fileIn.value = '';
+          return;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           const img = new Image();
@@ -1320,7 +1445,9 @@ export class RibbonApp {
             cv.height = Math.round(img.height * sc);
             cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height);
             uploadedDataUrl = cv.toDataURL('image/jpeg', 0.84);
-            statusNote.textContent = `已加载并压缩图片（${cv.width}×${cv.height}），仅存本地 IndexedDB`;
+            fileIn.value = '';
+            const where = this.store.get().privacy.ephemeralMode ? '无痕模式仅存内存' : '仅存本地 IndexedDB';
+            statusNote.textContent = `已压缩并剥离 EXIF/GPS（${cv.width}×${cv.height}）· ${where}`;
           };
           img.src = String(reader.result);
         };
@@ -1377,7 +1504,7 @@ export class RibbonApp {
         pending: true,
       };
       this.store.patch({ tab: 'discover', activeTag: '全部', posts: [post, ...st.posts] });
-      void localDb.savePost(post);
+      if (!st.privacy.ephemeralMode) void localDb.savePost(post);
       this.sendWorker({
         type: 'create_post',
         randomId: rid,
@@ -1527,13 +1654,13 @@ export class RibbonApp {
   private renderProfileView(): void {
     const st = this.store.get();
     const p = st.profile;
-    const url = buildShareUrl({ invite: p.inviteCode });
+    const url = makeShareUrl({ invite: p.inviteCode });
     clear(this.profileView);
 
     const wrap = el('div', { style: { maxWidth: '820px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '16px' } });
 
-    const preview = el('canvas', { style: { width: '100%', borderRadius: '16px', border: '1px solid var(--line)', display: 'block' } });
-    renderProfileShareCard(preview, p, url);
+    const preview = el('canvas', { style: { width: '100%', aspectRatio: '1200 / 630', borderRadius: '16px', border: '1px solid var(--line)', display: 'block', background: 'var(--surface-2)' } });
+    void loadShareCard().then((sc) => sc.renderProfileShareCard(preview, p, url));
 
     const nameIn = el('input', { className: 'rb-input', value: p.displayName, maxLength: 24 });
     const handleIn = el('input', { className: 'rb-input', value: p.handle, maxLength: 28 });
@@ -1548,8 +1675,12 @@ export class RibbonApp {
         inviteCode: codeIn.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || p.inviteCode,
       };
       this.store.patch({ profile: next });
-      void localDb.saveProfile(next);
-      this.showToast('资料已保存并更新本地 IndexedDB');
+      if (!this.store.get().privacy.ephemeralMode) {
+        void localDb.saveProfile(next);
+        this.showToast('资料已保存并更新本地 IndexedDB');
+      } else {
+        this.showToast('无痕模式：资料仅在本次会话内存中更新');
+      }
     };
 
     const shareText = `来 Ribbon 丝带社区找 ${p.displayName} 玩吧！邀请码 ${p.inviteCode} · MTProto 2.0 + 1v1 默认 E2EE 🎀`;
@@ -1572,9 +1703,9 @@ export class RibbonApp {
         el(
           'div',
           { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' } },
-          el('button', { className: 'rb-btn-primary press', onClick: () => { downloadCanvasPng(preview, `ribbon-card-${p.inviteCode}.png`); this.showToast('已下载推广名片 PNG'); } }, icon(ICONS.download, 15), '下载 PNG'),
-          el('button', { className: 'rb-btn-soft press', onClick: () => shareToX(shareText, url) }, '分享到 X'),
-          el('button', { className: 'rb-btn-soft press', onClick: () => shareToTelegram(shareText, url) }, '分享到 Telegram'),
+          el('button', { className: 'rb-btn-primary press', onClick: () => void loadShareCard().then((sc) => { sc.downloadCanvasPng(preview, `ribbon-card-${p.inviteCode}.png`); this.showToast('已下载推广名片 PNG'); }) }, icon(ICONS.download, 15), '下载 PNG'),
+          el('button', { className: 'rb-btn-soft press', onClick: () => void loadShareCard().then((sc) => sc.shareToX(shareText, url)) }, '分享到 X'),
+          el('button', { className: 'rb-btn-soft press', onClick: () => void loadShareCard().then((sc) => sc.shareToTelegram(shareText, url)) }, '分享到 Telegram'),
           el('button', { className: 'rb-btn-soft press', onClick: async () => { await navigator.clipboard?.writeText(url).catch(() => {}); this.showToast('已复制邀请链接'); } }, icon(ICONS.copy, 15), '复制邀请链接')
         )
       ),
@@ -1599,14 +1730,34 @@ export class RibbonApp {
       el(
         'div',
         { className: 'rb-card' },
-        el('h3', { style: { margin: '0 0 10px', fontSize: '16px' } }, '原生引擎与启动诊断'),
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' } },
+          el('span', { style: { color: 'var(--e2ee)', display: 'inline-flex' } }, icon(ICONS.shield, 18, 2.1)),
+          el('h3', { style: { margin: '0', fontSize: '16px' } }, '隐私与数据最小化（Telegram 级）')
+        ),
+        el('p', { style: { margin: '0 0 12px', fontSize: '12.5px', color: 'var(--text-2)' } },
+          `0 追踪 Cookie · 0 第三方埋点 · ${st.privacy.ephemeralMode ? '无痕模式已开启（仅内存）' : `本地保留期：${st.privacy.retentionDays === 0 ? '手动清理' : `${st.privacy.retentionDays} 天`}`} · ${st.consent.localPerf ? '本地性能诊断已开启（仅内存）' : '本地性能诊断已关闭'}`
+        ),
         el(
           'div',
-          { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', fontSize: '13px' } },
+          { style: { display: 'flex', flexWrap: 'wrap', gap: '8px' } },
+          el('button', { className: 'rb-btn-e2ee press', onClick: () => void this.openPrivacy('policy') }, '隐私政策'),
+          el('button', { className: 'rb-btn-soft press', onClick: () => void this.openPrivacy('cookies') }, 'Cookie 与埋点审计'),
+          el('button', { className: 'rb-btn-soft press', onClick: () => void this.openPrivacy('data') }, '数据最小化 / 导出 / 彻底抹除')
+        )
+      ),
+      el(
+        'div',
+        { className: 'rb-card' },
+        el('h3', { style: { margin: '0 0 10px', fontSize: '16px' } }, '原生引擎与响应时间诊断'),
+        el(
+          'div',
+          { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '10px', fontSize: '13px' } },
           this.statTile('运行环境', runtimeLabel()),
-          this.statTile('Wasm 加载', `${st.metrics.wasmMs} ms`),
+          this.statTile('physics.wasm', `${st.metrics.physicsWasmMs} ms`),
+          this.statTile('mtproto.wasm', st.metrics.mtprotoWasmMs ? `${st.metrics.mtprotoWasmMs} ms` : '后台加载中'),
           this.statTile('DH 握手', `${st.metrics.handshakeMs} ms`),
           this.statTile('IndexedDB 恢复', `${st.metrics.idbMs} ms`),
+          this.statTile('FCP / INP', st.consent.localPerf ? `${st.metrics.fcpMs || '—'} / ${st.metrics.inpMs >= 0 ? st.metrics.inpMs : '—'} ms` : '未开启（点击上方）'),
           this.statTile('本地 1v1 E2EE 消息', `${e2eeMsgs} 条`),
           this.statTile('云端 / 全部消息', `${totalMsgs - e2eeMsgs} / ${totalMsgs} 条`)
         ),
@@ -1639,16 +1790,19 @@ export class RibbonApp {
     );
   }
 
-  private renderInspector(): void {
+  private renderInspector(syncWire: boolean): void {
     const st = this.store.get();
     const m = st.metrics;
     const isWs = st.transport === 'websocket';
 
     clear(this.inspectorStats);
     this.inspectorStats.append(
-      this.statTile('Wasm', `${m.wasmMs}ms`),
+      this.statTile('physics.wasm', `${m.physicsWasmMs}ms`),
+      this.statTile('mtproto.wasm', m.mtprotoWasmMs ? `${m.mtprotoWasmMs}ms` : '…'),
       this.statTile('DH 握手', `${m.handshakeMs}ms`),
-      this.statTile('Ping RTT', m.rttMs >= 0 ? `${m.rttMs}ms` : '—')
+      this.statTile('Ping RTT', m.rttMs >= 0 ? `${m.rttMs}ms` : '—'),
+      this.statTile('INP 交互', st.consent.localPerf && m.inpMs >= 0 ? `${m.inpMs}ms` : '—'),
+      this.statTile('Canvas 绘制', st.consent.localPerf && m.paintMs > 0 ? `${m.paintMs}ms` : '—')
     );
 
     clear(this.inspectorFsm);
@@ -1663,38 +1817,53 @@ export class RibbonApp {
     this.btnLoopback.dataset.active = !isWs ? '1' : '0';
     this.btnWs.dataset.active = isWs ? '1' : '0';
 
-    clear(this.wireList);
-    for (const w of st.wire) {
-      const layerBg =
-        w.layer === 'E2EE'
-          ? 'var(--e2ee-soft)'
-          : w.layer === 'CLOUD'
-          ? 'var(--accent-soft)'
-          : 'var(--surface-3)';
-      const layerFg =
-        w.layer === 'E2EE'
-          ? 'var(--e2ee)'
-          : w.layer === 'CLOUD'
-          ? 'var(--accent)'
-          : 'var(--text-2)';
-      this.wireList.appendChild(
-        el(
-          'div',
-          { className: 'rb-wire-row' },
-          el(
-            'div',
-            { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' } },
-            el(
-              'span',
-              null,
-              el('span', { className: 'rb-tag-pill', style: { background: layerBg, color: layerFg } }, `${w.dir} ${w.layer}`),
-              el('strong', null, w.name)
-            ),
-            el('span', { style: { color: 'var(--text-3)' } }, `${w.bytes}B · seq ${w.seq_no}`)
-          ),
-          el('div', { style: { color: 'var(--text-3)', wordBreak: 'break-all' } }, `${w.constructor} · ${w.hex_preview}`)
-        )
-      );
+    if (!syncWire) return;
+    const head = st.wire[0] ?? null;
+    if (head && head === this.lastWireHead) return;
+    // Incremental prepend of only new wire frames (avoids rebuilding all 60 rows per packet)
+    const idx = this.lastWireHead ? st.wire.indexOf(this.lastWireHead) : -1;
+    if (idx > 0 && idx < st.wire.length && this.wireList.childElementCount > 0) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < idx; i++) frag.appendChild(this.makeWireRow(st.wire[i]));
+      this.wireList.prepend(frag);
+      while (this.wireList.childElementCount > 60) this.wireList.lastElementChild?.remove();
+    } else {
+      clear(this.wireList);
+      const frag = document.createDocumentFragment();
+      for (const w of st.wire) frag.appendChild(this.makeWireRow(w));
+      this.wireList.appendChild(frag);
     }
+    this.lastWireHead = head;
+  }
+
+  private makeWireRow(w: WireEvent): HTMLElement {
+    const layerBg =
+      w.layer === 'E2EE'
+        ? 'var(--e2ee-soft)'
+        : w.layer === 'CLOUD'
+        ? 'var(--accent-soft)'
+        : 'var(--surface-3)';
+    const layerFg =
+      w.layer === 'E2EE'
+        ? 'var(--e2ee)'
+        : w.layer === 'CLOUD'
+        ? 'var(--accent)'
+        : 'var(--text-2)';
+    return el(
+      'div',
+      { className: 'rb-wire-row' },
+      el(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' } },
+        el(
+          'span',
+          null,
+          el('span', { className: 'rb-tag-pill', style: { background: layerBg, color: layerFg } }, `${w.dir} ${w.layer}`),
+          el('strong', null, w.name)
+        ),
+        el('span', { style: { color: 'var(--text-3)' } }, `${w.bytes}B · seq ${w.seq_no}`)
+      ),
+      el('div', { style: { color: 'var(--text-3)', wordBreak: 'break-all' } }, `${w.constructor} · ${w.hex_preview}`)
+    );
   }
 }

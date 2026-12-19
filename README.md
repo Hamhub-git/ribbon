@@ -1,6 +1,6 @@
 # Ribbon · 丝带社区
 
-> **在线体验 (GitHub Pages)**：https://hamhub-git.github.io/ribbon/
+> **在线体验 (GitHub Pages)**：https://hamhub-git.github.io/ribbon/ ｜ **隐私政策**：https://hamhub-git.github.io/ribbon/?page=privacy
 
 面向 **X (Twitter)** 与 **Telegram** 社交推广打造的极速伪娘穿搭、妆教、Cosplay 与日常交流社区及加密即时通讯应用（严格 SFW）。
 
@@ -11,8 +11,16 @@
 ## 核心特性
 
 - **极速冷启动 & 零重排渲染**
-  - 首屏内联关键 CSS、零阻塞外部字体/脚本 `@import`、Service Worker 缓存秒开；
-  - 发现广场瀑布流、聊天气泡列表、Telegram 式 4 色流动渐变壁纸、粒子特效与 E2EE 视觉指纹全部在 **Canvas 2D** 上渲染，布局与 **RK4 弹簧物理** 由零依赖 Rust `layout-physics` 编译为 Wasm 驱动，通过 `Float32Array` 零拷贝共享线性内存实现 60/120Hz 零掉帧。
+  - **双 Wasm 拆分**：主线程仅流式加载零加密、零 `serde`、无 JS 导入的 `physics_wasm.wasm`（布局与 RK4 弹簧物理），`engine_wasm.wasm`（MTProto 2.0 + 密码学）完全隔离在后台 Web Worker 中；
+  - 首屏内联关键 CSS、零阻塞外部字体/脚本 `@import`、`esbuild` 动态 `import()` 代码分割（推广卡与隐私中心按需懒加载）、Service Worker 对内容哈希资源 `cache-first` 秒开；
+  - `ribbon-server` 支持预压缩 `.gz` 静态直出与 `ETag` / `304 Not Modified`；
+  - 发现广场瀑布流（离屏卡片 LRU 缓存 + 换行文本缓存）、聊天气泡列表（增量测量缓存 + 零滚动 `shadowBlur`）、Telegram 式 4 色流动渐变壁纸（版本号跳过静止期 `putImageData`）全部在 **Canvas 2D** 上渲染。
+- **Telegram 级隐私政策、Cookie/埋点告知与数据最小化**
+  - **0 追踪 Cookie · 0 第三方埋点 SDK**：`document.cookie` 默认为空，全站启用 `Referrer-Policy: no-referrer` 与 `Permissions-Policy`；
+  - 首次访问弹出非阻塞式底部告知条（「仅保留必要」一键可达，无暗黑模式诱导），内置实时本机存储审计（`document.cookie` / `localStorage` / `IndexedDB`）；
+  - 可选本地性能诊断（`FCP` / `INP` / `Canvas 绘制耗时`）默认关闭，开启后仅留存内存、绝不上报；
+  - 数据最小化开关：无痕隐私模式（RAM-Only 不落盘）、隐藏 1v1 列表预览、关闭页面自动清空 1v1 缓存、上传图片强制经 Canvas 重编码剥离 EXIF/GPS、默认 1v1 阅后即焚 TTL、本机历史自动保留期限（默认 30 天）、一键导出个人数据 JSON（不含密钥）与一键彻底抹除全部本地数据；
+  - 支持 `?page=privacy` 与服务端无 JS 可读 `/privacy` 路由。
 - **自研 MTProto 2.0 + TL 二进制协议栈（纯 Rust）**
   - `mtproto-tl`：兼容 Telegram TL 规范的二进制序列化（小端序、IEEE CRC32 32-bit 构造器 ID、4 字节对齐 `bytes`/`string`、`Vector`）。
   - `mtproto-core`：PQ 质因数分解 + **2048-bit MODP Group 14 (RFC 3526)** DH 握手、SHA-256 `msg_key` / `aes_key` / `aes_iv` KDF v2、**AES-256-IGE** 加密、单调 64-bit `msg_id` / `seq_no`、Abridged / Intermediate 帧协议。
@@ -39,8 +47,9 @@
 │   ├── mtproto-tl/            # TL 二进制编解码 + CRC32 构造器 ID
 │   ├── mtproto-core/          # MTProto 2.0、AES-256-IGE、DH、云端加密、1v1 E2EE 与环回中继
 │   ├── layout-physics/        # 0 依赖 Rust RK4 弹簧物理、惯性滚动、瀑布流/气泡布局与渐变壁纸
-│   ├── engine-wasm/           # 裸 extern "C" FFI（无 wasm-bindgen 胶水）的 Wasm 桥接
-│   └── server/                # 原生 Rust 单端口 WebSocket MTProto 2.0 盲中继 + OG/静态 HTTP 服务
+│   ├── physics-wasm/          # 主线程超轻量 Wasm（仅 layout-physics，零加密/serde/导入）
+│   ├── engine-wasm/           # Worker 专用 Wasm（MTProto 2.0 + TL，裸 extern "C" FFI）
+│   └── server/                # 原生 Rust 单端口 WebSocket MTProto 2.0 盲中继 + gzip/ETag + OG/privacy HTTP 服务
 ├── src-tauri/                 # Rust + Tauri 2 桌面端壳层（兼容 Tauri Mobile）
 └── web/                       # 0 运行时 npm 依赖的极速 Web / PWA / TMA 前端
 ```

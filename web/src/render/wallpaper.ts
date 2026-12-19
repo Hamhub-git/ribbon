@@ -13,6 +13,7 @@ export class WallpaperRenderer {
   private pattern: CanvasPattern | null = null;
   private lastStroke = '';
   private imgData: ImageData | null = null;
+  private lastVersion = -1;
 
   constructor() {
     this.off = document.createElement('canvas');
@@ -109,18 +110,21 @@ export class WallpaperRenderer {
   ): void {
     if (bridge) {
       const sz = bridge.e.wallpaper_size();
+      const ver = bridge.e.wallpaper_version();
       if (this.off.width !== sz) {
         this.off.width = sz;
         this.off.height = sz;
         this.imgData = this.offCtx.createImageData(sz, sz);
+        this.lastVersion = -1;
       }
-      if (this.imgData) {
+      if (this.imgData && ver !== this.lastVersion) {
         this.imgData.data.set(bridge.wallpaperRgba());
         this.offCtx.putImageData(this.imgData, 0, 0);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(this.off, 0, 0, w, h);
+        this.lastVersion = ver;
       }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'low';
+      ctx.drawImage(this.off, 0, 0, w, h);
     } else {
       const g = ctx.createLinearGradient(0, 0, w, h);
       g.addColorStop(0, `rgb(${palette.wallpaper[0]},${palette.wallpaper[1]},${palette.wallpaper[2]})`);

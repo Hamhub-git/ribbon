@@ -1,17 +1,9 @@
-const CACHE = 'ribbon-shell-v3';
-const ASSETS = [
-  './',
-  './index.html',
-  './main.js',
-  './mtproto.worker.js',
-  './engine_wasm.wasm',
-  './manifest.webmanifest',
-  './icon.svg',
-  './og-cover.svg',
-];
+const CACHE = '__RB_CACHE__';
+// Precache only the tiny critical shell; lazy chunks & worker Wasm cache on first use.
+const CRITICAL = ['./', './index.html', '__RB_MAIN_URL__', '__RB_PHYS_URL__'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CRITICAL)).catch(() => {}));
   self.skipWaiting();
 });
 
@@ -29,8 +21,34 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.endsWith('/health') || url.pathname.endsWith('/mtproto') || url.pathname.endsWith('/sw.js')) return;
+  if (
+    url.pathname.endsWith('/health') ||
+    url.pathname.endsWith('/mtproto') ||
+    url.pathname.endsWith('/sw.js') ||
+    url.pathname.endsWith('/privacy')
+  ) {
+    return;
+  }
 
+  // Immutable content-hashed chunks & `?v=` stamped assets: strict cache-first (0ms repeat load).
+  const isImmutable = url.pathname.includes('/chunk-') || url.searchParams.has('v');
+  if (isImmutable) {
+    e.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((resp) => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
+          return resp;
+        });
+      })
+    );
+    return;
+  }
+
+  // HTML / manifest / icons: stale-while-revalidate for instant shell + fresh updates.
   e.respondWith(
     caches.match(req).then((cached) => {
       const fresh = fetch(req)
