@@ -1,5 +1,7 @@
 # Ribbon · 丝带社区
 
+> **在线体验 (GitHub Pages)**：https://hamhub-git.github.io/ribbon/
+
 面向 **X (Twitter)** 与 **Telegram** 社交推广打造的极速伪娘穿搭、妆教、Cosplay 与日常交流社区及加密即时通讯应用（严格 SFW）。
 
 采用 **Rust + WebAssembly + Canvas 2D + IndexedDB**（Web / PWA / Telegram Mini App）与 **Rust + Tauri 2**（桌面端，**零 Electron**），浏览器运行时 **0 个第三方 UI 框架**。
