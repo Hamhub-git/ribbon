@@ -42,8 +42,8 @@ export function clear(node: Element): void {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** Creates a crisp Lucide-style inline SVG icon from static path strings. */
-export function icon(paths: string[], size = 20, strokeWidth = 1.9, fill = 'none'): SVGSVGElement {
+/** Creates a crisp fine-stroke inline SVG icon from static path strings. */
+export function icon(paths: string[], size = 20, strokeWidth = 1.65, fill = 'none'): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
@@ -64,11 +64,11 @@ export function icon(paths: string[], size = 20, strokeWidth = 1.9, fill = 'none
 
 export const ICONS = {
   bow: [
-    'M11 11.2C8.2 7.8 4.2 6.8 3.8 10.6c-.4 3.4 3.6 4.4 7.2 1.8',
-    'M13 11.2c2.8-3.4 6.8-4.4 7.2-.6.4 3.4-3.6 4.4-7.2 1.8',
-    'M11.1 13L8.2 19.2',
-    'M12.9 13l2.9 6.2',
-    'M12 10.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2Z',
+    'M10.4 11.4C7.2 7.2 3.1 6.8 3.6 11.2c.4 3.1 4.2 3.4 6.8 1',
+    'M13.6 11.4c3.2-4.2 7.3-4.6 6.8-.2-.4 3.1-4.2 3.4-6.8 1',
+    'M11 12.6C9.6 15.8 8.3 18 6.4 19.8',
+    'M13 12.6c1.4 3.2 2.7 5.4 4.6 7.2',
+    'M12 10.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Z',
   ],
   compass: [
     'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z',
@@ -111,6 +111,11 @@ export const ICONS = {
   camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z', 'M12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
   key: ['m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777Zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4'],
   shuffle: ['M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22', 'm18 2 4 4-4 4', 'M2 6h1.9c1.5 0 2.9.9 3.6 2.2', 'M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8', 'm18 14 4 4-4 4'],
+  palette: [
+    'M12 2a10 10 0 0 0 0 20c1.4 0 2.2-.9 2.2-2 0-.6-.2-1.1-.6-1.5-.3-.4-.5-.9-.5-1.4 0-1.1.9-2 2-2h2.4a4.5 4.5 0 0 0 4.5-4.5C22 5.8 17.5 2 12 2Z',
+    'M7.5 10.5h.01', 'M10.5 7.5h.01', 'M14.5 7.5h.01', 'M17.5 10.5h.01',
+  ],
+  image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z', 'm21 15-4.5-4.5a2 2 0 0 0-2.8 0L5 19', 'M9 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z'],
 };
 
 export function makeSwitch(

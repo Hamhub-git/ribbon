@@ -25,11 +25,11 @@ export interface StorageAudit {
 }
 
 const KEY_PURPOSES: Record<string, string> = {
-  rb_theme: '日间 / 暗夜主题偏好（防首屏闪烁）',
+  rb_theme: '视觉氛围主题偏好（防首屏闪烁）',
   rb_consent_v1: 'Cookie / 本地性能统计同意状态（仅含日期）',
   rb_privacy_v1: '数据最小化设置（无痕/保留期/默认 TTL）',
   rb_session_v1: '匿名会话标识（仅含不透明 accountId，不含密钥）',
-  rb_settings_v1: '聊天外观与截屏保护偏好设置',
+  rb_settings_v1: '背景样式、聊天外观与截屏保护偏好设置',
 };
 
 class LocalDb {
@@ -115,6 +115,18 @@ class LocalDb {
     await this.tx('kv', 'readwrite', (s) => s.delete(`account:${accountId}`));
   }
 
+  async getCustomBg(): Promise<string | undefined> {
+    return await this.tx<string>('kv', 'readonly', (s) => s.get('custom_bg'));
+  }
+
+  async saveCustomBg(dataUrl: string): Promise<void> {
+    await this.tx('kv', 'readwrite', (s) => s.put(dataUrl, 'custom_bg'));
+  }
+
+  async clearCustomBg(): Promise<void> {
+    await this.tx('kv', 'readwrite', (s) => s.delete('custom_bg'));
+  }
+
   /** Clears the signed-out account record, profile, posts, messages, and outbox while keeping theme/consent. */
   async clearAccountData(accountId: string): Promise<void> {
     try {
@@ -124,6 +136,7 @@ class LocalDb {
         const kv = t.objectStore('kv');
         kv.delete(`account:${accountId}`);
         kv.delete('profile');
+        kv.delete('custom_bg');
         t.objectStore('posts').clear();
         t.objectStore('messages').clear();
         t.objectStore('outbox').clear();

@@ -340,18 +340,16 @@ impl MasonryEngine {
         self.viewport_h = vh.max(200.0);
         self.top_padding = top_padding;
 
-        let cols = if vw < 520.0 {
+        let cols = if vw < 620.0 {
             2
-        } else if vw < 860.0 {
-            3
-        } else if vw < 1260.0 {
+        } else if vw < 1340.0 {
             3
         } else {
             4
         };
-        let gap = if vw < 520.0 { 10.0 } else { 16.0 };
-        let pad_x = if vw < 520.0 { 12.0 } else { 24.0 };
-        let max_inner = 1120.0f32.min(vw - pad_x * 2.0).max(240.0);
+        let gap = if vw < 620.0 { 14.0 } else { 24.0 };
+        let pad_x = if vw < 620.0 { 14.0 } else { 32.0 };
+        let max_inner = 1160.0f32.min(vw - pad_x * 2.0).max(240.0);
         let start_x = ((vw - max_inner) * 0.5).max(pad_x);
         let col_w = (max_inner - gap * (cols - 1) as f32) / cols as f32;
 

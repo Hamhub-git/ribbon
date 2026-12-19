@@ -42,13 +42,14 @@ export function renderAuthView(container: HTMLElement, host: AuthHost): void {
 
     const card = el('div', { className: 'rb-auth-card', role: 'region', 'aria-label': '匿名登录与注册' });
 
-    // Brand header
+    // Editorial masthead header
     const brandRow = el(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '8px', marginBottom: '18px' } },
-      el('div', { className: 'rb-brand', style: { width: '54px', height: '54px', borderRadius: '18px', marginBottom: '2px' } }, icon(ICONS.bow, 30, 2.2)),
-      el('h1', { style: { margin: '0', fontSize: '22px', fontWeight: '800', letterSpacing: '-0.03em' } }, 'Ribbon · 丝带社区'),
-      el('p', { style: { margin: '0', fontSize: '13px', color: 'var(--text-2)' } }, '完全匿名 · 无需手机、邮箱或实名'),
+      { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '8px', marginBottom: '20px' } },
+      el('div', { className: 'rb-brand', style: { width: '50px', height: '50px', borderRadius: '14px', marginBottom: '2px' } }, icon(ICONS.bow, 26, 1.7)),
+      el('h1', { style: { margin: '0', fontFamily: 'var(--font-serif)', fontStyle: 'italic', fontSize: '28px', fontWeight: '600', letterSpacing: '0.01em', lineHeight: '1.15' } }, 'Ribbon'),
+      el('div', { style: { fontSize: '11px', letterSpacing: '0.2em', color: 'var(--text-3)' } }, '丝带画报 · ATELIER'),
+      el('p', { style: { margin: '2px 0 0', fontSize: '12.5px', color: 'var(--text-2)' } }, '完全匿名 · 无需手机、邮箱或实名'),
       host.invitedBy
         ? el(
             'span',

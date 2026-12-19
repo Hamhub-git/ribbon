@@ -2,7 +2,7 @@ import { formatClock, formatDayLabel, type ChatMessage, type DialogKind } from '
 import type { Palette } from '../theme';
 import type { PhysicsBridge } from '../wasm/physics';
 import { wrapTextLines } from './artwork';
-import { drawParticles, WallpaperRenderer } from './wallpaper';
+import { drawParticles, WallpaperRenderer, type BackdropOptions } from './wallpaper';
 
 const FONT_FAMILY_MSG = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
 const FONT_SENDER = '600 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
@@ -14,6 +14,7 @@ export interface ChatRenderSettings {
   bubbleRadius: number;
   compactSpacing: boolean;
   watermarkText: string | null;
+  backdrop?: Partial<BackdropOptions>;
 }
 
 interface MeasuredMsg {
@@ -60,6 +61,7 @@ export class ChatCanvas {
   private bubbleRadius = 18;
   private compactSpacing = false;
   private watermarkText: string | null = null;
+  private backdropOpts: Partial<BackdropOptions> = { style: 'aurora', intensity: 55, dimmer: 14 };
 
   constructor(canvas: HTMLCanvasElement, cb: ChatCanvasCallbacks) {
     this.canvas = canvas;
@@ -75,11 +77,17 @@ export class ChatCanvas {
 
   applySettings(s: ChatRenderSettings): void {
     const layoutChanged = this.fontSize !== s.fontSize || this.compactSpacing !== s.compactSpacing;
-    const visualChanged = this.bubbleRadius !== s.bubbleRadius || this.watermarkText !== s.watermarkText;
+    const visualChanged =
+      this.bubbleRadius !== s.bubbleRadius ||
+      this.watermarkText !== s.watermarkText ||
+      Boolean(s.backdrop);
     this.fontSize = s.fontSize;
     this.bubbleRadius = s.bubbleRadius;
     this.compactSpacing = s.compactSpacing;
     this.watermarkText = s.watermarkText;
+    if (s.backdrop) {
+      this.backdropOpts = { ...s.backdrop, subtle: false, onImageLoad: () => this.cb.onWake() };
+    }
     if (layoutChanged) {
       this.measureCache.clear();
       this.syncLayout(false, true, false);
@@ -285,7 +293,7 @@ export class ChatCanvas {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    this.wallpaper.draw(ctx, this.width, this.height, this.bridge, palette);
+    this.wallpaper.draw(ctx, this.width, this.height, this.bridge, palette, this.backdropOpts);
     if (this.watermarkText) {
       this.drawWatermark(ctx, palette);
     }

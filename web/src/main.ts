@@ -4,7 +4,7 @@ import { localDb } from './store/idb';
 import { loadConsent, loadPrivacySettings } from './store/privacy';
 import { defaultProfile, seedDialogs, seedMessages, seedPosts } from './store/seed';
 import { loadSettings } from './store/settings';
-import { applyTheme, detectInitialTheme } from './theme';
+import { applyThemePreset, getPreset } from './theme';
 import { RibbonApp } from './ui/app';
 import { initTelegramMiniApp, setNativeContentProtected, syncTgHeader } from './ui/tma';
 import { PhysicsBridge } from './wasm/physics';
@@ -13,8 +13,19 @@ import type { WorkerIn, WorkerOut } from './worker/protocol';
 const t0 = (window as unknown as { __RB_T0?: number }).__RB_T0 ?? performance.now();
 
 const tma = initTelegramMiniApp();
-const initialTheme = tma.theme ?? detectInitialTheme();
-applyTheme(initialTheme);
+const initialConsent = loadConsent();
+const initialPrivacy = loadPrivacySettings();
+const initialSettings = loadSettings();
+const savedSession = loadSessionAccountId();
+
+const initialPreset =
+  tma.theme && getPreset(initialSettings.themePreset).mode !== tma.theme
+    ? tma.theme === 'dark'
+      ? 'velvet'
+      : 'ivory'
+    : initialSettings.themePreset;
+initialSettings.themePreset = initialPreset;
+const initialTheme = applyThemePreset(initialPreset);
 syncTgHeader(initialTheme);
 
 const params = new URLSearchParams(location.search);
@@ -25,11 +36,6 @@ const pageParam = params.get('page');
 const profile = defaultProfile();
 if (tma.tgUser?.name) profile.displayName = tma.tgUser.name;
 if (tma.tgUser?.username) profile.handle = `@${tma.tgUser.username}`;
-
-const initialConsent = loadConsent();
-const initialPrivacy = loadPrivacySettings();
-const initialSettings = loadSettings();
-const savedSession = loadSessionAccountId();
 
 void setNativeContentProtected(!initialSettings.allowScreenshots);
 
@@ -49,6 +55,7 @@ const store = new Store({
   consent: initialConsent,
   privacy: initialPrivacy,
   settings: initialSettings,
+  customBgDataUrl: null,
   account: null,
   authChecked: savedSession.accountId === null,
   sessionOnly: savedSession.sessionOnly,
@@ -170,9 +177,10 @@ PhysicsBridge.load(physWasmUrl)
   const retDays = store.get().privacy.retentionDays;
   if (retDays > 0) await localDb.purgeOlderThan(retDays);
 
-  const [savedAccount, savedProfile, savedPosts, savedMsgs] = await Promise.all([
+  const [savedAccount, savedProfile, savedCustomBg, savedPosts, savedMsgs] = await Promise.all([
     savedSession.accountId ? localDb.getAccount(savedSession.accountId) : Promise.resolve(undefined),
     localDb.getProfile(),
+    localDb.getCustomBg(),
     localDb.getAllPosts(),
     localDb.getAllMessages(),
   ]);
@@ -223,6 +231,7 @@ PhysicsBridge.load(physWasmUrl)
     account: restoredAccount,
     authChecked: true,
     profile: restoredProfile,
+    customBgDataUrl: savedCustomBg ?? null,
     posts: mergedPosts,
     messages: mergedMsgs,
     metrics: { ...store.get().metrics, idbMs: +(performance.now() - idbT0).toFixed(1) },

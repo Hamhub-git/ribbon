@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#fdfbfc" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0f0d14" media="(prefers-color-scheme: dark)">
-  <title>Ribbon · 丝带社区 — MTProto 2.0 极速穿搭与 E2EE 社交</title>
+  <meta name="theme-color" content="#f8f5f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#100d13" media="(prefers-color-scheme: dark)">
+  <title>Ribbon · 丝带画报 — MTProto 2.0 极速穿搭与 E2EE 社交</title>
   <meta name="description" content="适合 X 与 Telegram 分享的极速伪娘穿搭、妆教、Cosplay 社区。Rust + Wasm + Canvas 零重排渲染，MTProto 2.0 云端加密频道，1v1 私密聊天默认端到端加密。">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Ribbon · 丝带社区 — MTProto 2.0 &amp; E2EE">
-  <meta property="og:description" content="毫秒冷启动 · 120Hz 弹簧物理 · 穿搭妆教灵感广场 · 1v1 私密聊天默认端到端加密。">
+  <meta property="og:title" content="Ribbon · 丝带画报 — MTProto 2.0 &amp; E2EE">
+  <meta property="og:description" content="毫秒冷启动 · 120Hz 弹簧物理 · 穿搭妆教灵感画报 · 1v1 私密聊天默认端到端加密。">
   <meta property="og:image" content="./og-cover.svg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Ribbon · 丝带社区">
+  <meta name="twitter:title" content="Ribbon · 丝带画报">
   <meta name="twitter:description" content="Rust/Wasm + MTProto 2.0 打造的极速丝滑社区与默认 E2EE 私聊应用。">
   <meta name="twitter:image" content="./og-cover.svg">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
@@ -22,47 +22,146 @@
   <link rel="modulepreload" href="./main.js">
   <script>window.__RB_T0=performance.now();</script>
   <style>
-    :root {
-      --bg: #fdfbfc;
+    :root, html[data-preset="ivory"] {
+      --bg: #f8f5f0;
       --surface: #ffffff;
-      --surface-2: #f7f2f5;
-      --surface-3: #efe6ec;
-      --text: #1c1620;
-      --text-2: #625668;
-      --text-3: #928499;
-      --line: rgba(110, 74, 98, 0.13);
-      --accent: #e84c88;
-      --accent-2: #9333ea;
-      --accent-soft: rgba(232, 76, 136, 0.11);
-      --e2ee: #15803d;
-      --e2ee-soft: rgba(22, 163, 74, 0.12);
-      --danger: #dc2626;
+      --surface-2: #f2ece4;
+      --surface-3: #e7dfd4;
+      --text: #1f1820;
+      --text-2: #635662;
+      --text-3: #958793;
+      --line: rgba(72, 52, 62, 0.12);
+      --accent: #b44972;
+      --accent-2: #a67b5b;
+      --accent-soft: rgba(180, 73, 114, 0.10);
+      --btn-bg: linear-gradient(180deg, #2d2232, #1d1622);
+      --btn-text: #faf6f2;
+      --btn-border: rgba(214, 178, 152, 0.34);
+      --brand-bg: linear-gradient(145deg, #2b2030, #4a2c44);
+      --brand-border: rgba(214, 178, 152, 0.42);
+      --e2ee: #1f7a5c;
+      --e2ee-soft: rgba(31, 122, 92, 0.11);
+      --danger: #c83242;
       --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      --font-serif: "Didot", "Bodoni MT", "New York", "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       color-scheme: light;
     }
-    html[data-theme="dark"] {
-      --bg: #0f0d14;
-      --surface: #17141f;
-      --surface-2: #201b2b;
-      --surface-3: #2a2338;
-      --text: #f5f2f8;
-      --text-2: #b5abc0;
-      --text-3: #7f748c;
-      --line: rgba(220, 196, 232, 0.11);
-      --accent: #f45b98;
-      --accent-2: #a855f7;
-      --accent-soft: rgba(244, 91, 152, 0.16);
-      --e2ee: #34d399;
-      --e2ee-soft: rgba(52, 211, 153, 0.15);
+    html[data-preset="sakura"] {
+      --bg: #faf3f6;
+      --surface: #ffffff;
+      --surface-2: #f3e7ed;
+      --surface-3: #e9d8e1;
+      --text: #241720;
+      --text-2: #6b5563;
+      --text-3: #9c8593;
+      --line: rgba(132, 74, 102, 0.13);
+      --accent: #c65482;
+      --accent-2: #8d68b0;
+      --accent-soft: rgba(198, 84, 130, 0.11);
+      --btn-bg: linear-gradient(180deg, #c95886, #ac406c);
+      --btn-text: #ffffff;
+      --btn-border: rgba(255, 255, 255, 0.22);
+      --brand-bg: linear-gradient(145deg, #c95886, #964c7d);
+      --brand-border: rgba(255, 232, 242, 0.35);
+      --e2ee: #1f7d60;
+      --e2ee-soft: rgba(31, 125, 96, 0.11);
+      color-scheme: light;
+    }
+    html[data-preset="celadon"] {
+      --bg: #f2f6f5;
+      --surface: #ffffff;
+      --surface-2: #e7efed;
+      --surface-3: #dae5e2;
+      --text: #162120;
+      --text-2: #4f6461;
+      --text-3: #7e9491;
+      --line: rgba(38, 86, 78, 0.12);
+      --accent: #277c6e;
+      --accent-2: #5f76a8;
+      --accent-soft: rgba(39, 124, 110, 0.11);
+      --btn-bg: linear-gradient(180deg, #2c8677, #1f6b5e);
+      --btn-text: #ffffff;
+      --btn-border: rgba(255, 255, 255, 0.22);
+      --brand-bg: linear-gradient(145deg, #277c6e, #3f5e7e);
+      --brand-border: rgba(220, 244, 240, 0.32);
+      --e2ee: #1f7a5c;
+      --e2ee-soft: rgba(31, 122, 92, 0.11);
+      color-scheme: light;
+    }
+    html[data-theme="dark"], html[data-preset="velvet"] {
+      --bg: #100d13;
+      --surface: #18131d;
+      --surface-2: #221c2a;
+      --surface-3: #2e2638;
+      --text: #f5eff4;
+      --text-2: #b7aab9;
+      --text-3: #817487;
+      --line: rgba(236, 212, 228, 0.11);
+      --accent: #df7b9f;
+      --accent-2: #c9a185;
+      --accent-soft: rgba(223, 123, 159, 0.14);
+      --btn-bg: linear-gradient(180deg, #bd537c, #9b3b62);
+      --btn-text: #fff9fc;
+      --btn-border: rgba(255, 214, 230, 0.28);
+      --brand-bg: linear-gradient(145deg, #3c2235, #7d3659);
+      --brand-border: rgba(236, 198, 214, 0.34);
+      --e2ee: #4cc99a;
+      --e2ee-soft: rgba(76, 201, 154, 0.13);
+      --danger: #f06575;
       color-scheme: dark;
     }
+    html[data-preset="nocturne"] {
+      --bg: #0c101b;
+      --surface: #141929;
+      --surface-2: #1d243a;
+      --surface-3: #27304d;
+      --text: #eef1fb;
+      --text-2: #a4aec9;
+      --text-3: #6f7b99;
+      --line: rgba(196, 210, 248, 0.12);
+      --accent: #a495ff;
+      --accent-2: #d989ba;
+      --accent-soft: rgba(164, 149, 255, 0.14);
+      --btn-bg: linear-gradient(180deg, #7467d8, #594cbb);
+      --btn-text: #ffffff;
+      --btn-border: rgba(220, 214, 255, 0.28);
+      --brand-bg: linear-gradient(145deg, #272d58, #5f52b8);
+      --brand-border: rgba(206, 200, 255, 0.34);
+      --e2ee: #4ad1a5;
+      --e2ee-soft: rgba(74, 209, 165, 0.13);
+      --danger: #f06b7e;
+      color-scheme: dark;
+    }
+    html[data-preset="champagne"] {
+      --bg: #151112;
+      --surface: #1f191b;
+      --surface-2: #2a2224;
+      --surface-3: #362c2f;
+      --text: #f6efe9;
+      --text-2: #bdaea8;
+      --text-3: #877872;
+      --line: rgba(238, 214, 198, 0.12);
+      --accent: #d69c87;
+      --accent-2: #d989a3;
+      --accent-soft: rgba(214, 156, 135, 0.14);
+      --btn-bg: linear-gradient(180deg, #b57a67, #955d4c);
+      --btn-text: #fffaf7;
+      --btn-border: rgba(255, 226, 210, 0.28);
+      --brand-bg: linear-gradient(145deg, #3c2a2a, #845448);
+      --brand-border: rgba(244, 210, 192, 0.34);
+      --e2ee: #58c9a0;
+      --e2ee-soft: rgba(88, 201, 160, 0.13);
+      --danger: #ef6a73;
+      color-scheme: dark;
+    }
+
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh;
       overflow: hidden; background: var(--bg); color: var(--text);
-      font-family: var(--font); font-size: 14px; line-height: 1.45;
+      font-family: var(--font); font-size: 14px; line-height: 1.5;
       -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
       user-select: none; -webkit-tap-highlight-color: transparent;
     }
@@ -75,21 +174,22 @@
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     }
     .press {
-      transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+      transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
     }
-    .press:active { transform: scale(0.95); }
+    .press:active { transform: scale(0.965); }
     .fade { transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
 
-    /* Shell layout */
+    /* Ordered left navigation rail */
     .rb-rail {
-      width: 68px; flex: 0 0 68px; background: var(--surface);
+      width: 72px; flex: 0 0 72px; background: var(--surface);
       border-right: 1px solid var(--line);
       display: flex; flex-direction: column; align-items: center;
-      padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); gap: 6px; z-index: 20;
+      padding: 14px 0 calc(14px + env(safe-area-inset-bottom)); gap: 8px; z-index: 20;
     }
     .rb-brand {
-      width: 42px; height: 42px; border-radius: 14px; margin-bottom: 10px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      width: 40px; height: 40px; border-radius: 12px; margin-bottom: 12px;
+      background: var(--brand-bg); border: 1px solid var(--brand-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
       color: #fff; flex: 0 0 auto;
       display: inline-flex; align-items: center; justify-content: center;
     }
@@ -97,60 +197,68 @@
       position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%;
     }
     .rb-nav-ind {
-      position: absolute; top: 0; left: 10px; width: 48px; height: 44px; border-radius: 14px;
-      background: var(--accent-soft); pointer-events: none; z-index: 0;
+      position: absolute; top: 0; left: 11px; width: 50px; height: 46px; border-radius: 13px;
+      background: var(--accent-soft); border: 1px solid var(--line);
+      pointer-events: none; z-index: 0;
     }
     .rb-nav-btn {
-      position: relative; z-index: 1; width: 48px; height: 44px; border-radius: 14px;
-      color: var(--text-2); flex-direction: column; gap: 2px; font-size: 10px; font-weight: 600;
+      position: relative; z-index: 1; width: 50px; height: 46px; border-radius: 13px;
+      color: var(--text-3); flex-direction: column; gap: 3px; font-size: 10px; font-weight: 500;
+      letter-spacing: 0.04em;
     }
-    .rb-nav-btn[data-active="1"] { color: var(--accent); }
+    .rb-nav-btn:hover { color: var(--text); }
+    .rb-nav-btn[data-active="1"] { color: var(--accent); font-weight: 600; }
     .rb-badge {
       position: absolute; top: 4px; right: 5px; min-width: 16px; height: 16px;
       padding: 0 4px; border-radius: 99px; background: var(--accent); color: #fff;
-      font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+      font-size: 9.5px; font-weight: 700; display: flex; align-items: center; justify-content: center;
     }
     .rb-rail-spacer { flex: 1; }
     .rb-icon-btn {
-      width: 38px; height: 38px; border-radius: 12px; color: var(--text-2);
+      width: 36px; height: 36px; border-radius: 10px; color: var(--text-2);
     }
     .rb-icon-btn:hover { background: var(--surface-2); color: var(--text); }
 
+    /* Chat sidebar */
     .rb-sidebar {
-      width: 304px; flex: 0 0 304px; background: var(--surface);
+      width: 308px; flex: 0 0 308px; background: var(--surface);
       border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0;
     }
     .rb-sidebar[hidden] { display: none; }
-    .rb-sb-head { padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
+    .rb-sb-head { padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 10px; }
     .rb-sb-title-row { display: flex; align-items: center; justify-content: space-between; }
-    .rb-sb-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .rb-sb-title { font-family: var(--font-serif); font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
     .rb-search {
-      width: 100%; height: 36px; border-radius: 12px; border: 1px solid var(--line);
+      width: 100%; height: 36px; border-radius: 10px; border: 1px solid var(--line);
       background: var(--surface-2); padding: 0 12px; font-size: 13px; user-select: text;
     }
     .rb-search:focus { border-color: var(--accent); background: var(--surface); }
     .rb-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
     .rb-chips::-webkit-scrollbar { display: none; }
     .rb-chip {
-      height: 28px; padding: 0 11px; border-radius: 99px; font-size: 12px; font-weight: 600;
-      background: var(--surface-2); color: var(--text-2); white-space: nowrap; flex: 0 0 auto;
+      height: 28px; padding: 0 12px; border-radius: 99px; font-size: 12px; font-weight: 500;
+      background: var(--surface-2); color: var(--text-2); border: 1px solid transparent;
+      white-space: nowrap; flex: 0 0 auto;
     }
-    .rb-chip[data-active="1"] { background: var(--accent); color: #fff; }
-    .rb-dialogs { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
+    .rb-chip:hover { color: var(--text); border-color: var(--line); }
+    .rb-chip[data-active="1"] {
+      background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600;
+    }
+    .rb-dialogs { flex: 1; overflow-y: auto; padding: 6px 10px 14px; }
     .rb-dialog {
-      width: 100%; padding: 9px 10px; border-radius: 14px; display: flex; align-items: center;
-      gap: 11px; text-align: left; justify-content: flex-start;
+      width: 100%; padding: 10px; border-radius: 13px; display: flex; align-items: center;
+      gap: 12px; text-align: left; justify-content: flex-start;
     }
     .rb-dialog:hover { background: var(--surface-2); }
     .rb-dialog[data-active="1"] { background: var(--accent-soft); }
     .rb-avatar {
       width: 44px; height: 44px; border-radius: 50%; flex: 0 0 44px;
       display: flex; align-items: center; justify-content: center;
-      color: #fff; font-weight: 700; font-size: 15px; position: relative;
+      color: #fff; font-weight: 600; font-size: 15px; position: relative;
     }
     .rb-dot-online {
       position: absolute; right: 1px; bottom: 1px; width: 10px; height: 10px;
-      border-radius: 50%; background: #22c55e; border: 2px solid var(--surface);
+      border-radius: 50%; background: var(--e2ee); border: 2px solid var(--surface);
     }
     .rb-dlg-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .rb-dlg-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -169,52 +277,93 @@
       display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
     }
 
-    /* Main stage */
+    /* Main stage & two-tier editorial header */
     .rb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
     .rb-topbar {
       height: 58px; flex: 0 0 58px; background: var(--surface); border-bottom: 1px solid var(--line);
-      padding: 0 18px; display: flex; align-items: center; gap: 10px; z-index: 10; overflow: hidden;
+      padding: 0 24px; display: flex; align-items: center; gap: 12px; z-index: 10; overflow: hidden;
+    }
+    .rb-masthead {
+      display: inline-flex; align-items: baseline; gap: 10px; flex: 0 0 auto;
     }
     .rb-wordmark {
-      font-size: 18px; font-weight: 800; letter-spacing: -0.03em;
-      background: linear-gradient(120deg, var(--accent), var(--accent-2));
-      -webkit-background-clip: text; background-clip: text; color: transparent; flex: 0 0 auto;
+      font-family: var(--font-serif); font-size: 23px; font-style: italic; font-weight: 600;
+      letter-spacing: -0.01em; color: var(--text); line-height: 1; flex: 0 0 auto;
     }
-    .rb-proto-pill {
-      height: 28px; padding: 0 10px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
-      background: var(--surface-2); color: var(--text-2); flex: 0 0 auto;
-      display: inline-flex; align-items: center; gap: 6px;
+    .rb-wordmark-sep {
+      width: 1px; height: 13px; background: var(--line); align-self: center;
     }
-    .rb-proto-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
-    .rb-btn-primary {
-      height: 34px; padding: 0 14px; border-radius: 11px; font-size: 13px; font-weight: 600;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff;
-    }
-    .rb-btn-soft {
-      height: 34px; padding: 0 12px; border-radius: 11px; font-size: 13px; font-weight: 600;
-      background: var(--surface-2); color: var(--text); border: 1px solid var(--line);
-    }
-    .rb-btn-e2ee {
-      height: 34px; padding: 0 12px; border-radius: 11px; font-size: 13px; font-weight: 600;
-      background: var(--e2ee-soft); color: var(--e2ee);
-    }
-    .rb-btn-danger {
-      height: 34px; padding: 0 12px; border-radius: 11px; font-size: 13px; font-weight: 600;
-      background: rgba(220, 38, 38, 0.12); color: var(--danger);
+    .rb-wordmark-sub {
+      font-size: 11px; font-weight: 500; letter-spacing: 0.16em; color: var(--text-3);
+      text-transform: uppercase;
     }
 
-    /* Telegram-grade non-intrusive Cookie/telemetry notice bar */
+    /* Ordered editorial filter bar (discover tab) */
+    .rb-filterbar {
+      flex: 0 0 auto; background: var(--surface); border-bottom: 1px solid var(--line);
+      padding: 8px 24px; z-index: 9;
+    }
+    .rb-filterbar-inner {
+      max-width: 1160px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .rb-tab-chip {
+      height: 30px; padding: 0 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500;
+      color: var(--text-2); border: 1px solid transparent; white-space: nowrap; flex: 0 0 auto;
+      letter-spacing: 0.02em;
+    }
+    .rb-tab-chip:hover { color: var(--text); background: var(--surface-2); }
+    .rb-tab-chip[data-active="1"] {
+      color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 600;
+    }
+    .rb-filter-meta {
+      font-size: 11.5px; color: var(--text-3); letter-spacing: 0.04em; white-space: nowrap; flex: 0 0 auto;
+    }
+
+    .rb-proto-pill {
+      height: 28px; padding: 0 10px; border-radius: 99px; font-size: 11.5px; font-weight: 500;
+      background: var(--surface-2); color: var(--text-2); flex: 0 0 auto;
+      display: inline-flex; align-items: center; gap: 6px; letter-spacing: 0.02em;
+    }
+    .rb-proto-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--e2ee); }
+    .rb-swatch-dot {
+      width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+      border: 1.5px solid var(--line); flex: 0 0 auto;
+    }
+
+    /* Couture sculpted buttons */
+    .rb-btn-primary {
+      height: 35px; padding: 0 15px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      letter-spacing: 0.03em; background: var(--btn-bg); color: var(--btn-text);
+      border: 1px solid var(--btn-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .rb-btn-primary:hover { opacity: 0.94; }
+    .rb-btn-soft {
+      height: 35px; padding: 0 13px; border-radius: 10px; font-size: 12.5px; font-weight: 500;
+      letter-spacing: 0.02em; background: transparent; color: var(--text); border: 1px solid var(--line);
+    }
+    .rb-btn-soft:hover { background: var(--surface-2); }
+    .rb-btn-e2ee {
+      height: 35px; padding: 0 13px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      background: var(--e2ee-soft); color: var(--e2ee); border: 1px solid rgba(76, 201, 154, 0.24);
+    }
+    .rb-btn-danger {
+      height: 35px; padding: 0 13px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      background: rgba(200, 50, 66, 0.11); color: var(--danger); border: 1px solid rgba(200, 50, 66, 0.24);
+    }
+
+    /* Non-intrusive corner Cookie/telemetry notice card */
     .rb-consent-bar {
-      position: fixed; left: 50%; bottom: 16px; z-index: 42;
-      width: min(760px, calc(100vw - 24px));
-      background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
-      padding: 12px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-      box-shadow: 0 10px 30px rgba(15, 10, 24, 0.16);
-      transform: translate3d(-50%, 24px, 0); opacity: 0; pointer-events: none;
-      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+      position: fixed; right: 20px; bottom: 18px; z-index: 42;
+      width: min(410px, calc(100vw - 24px));
+      background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+      padding: 13px 15px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 14px 36px rgba(10, 8, 16, 0.20);
+      transform: translate3d(0, 18px, 0); opacity: 0; pointer-events: none;
+      transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
     }
     .rb-consent-bar[data-show="1"] {
-      transform: translate3d(-50%, 0, 0); opacity: 1; pointer-events: auto;
+      transform: translate3d(0, 0, 0); opacity: 1; pointer-events: auto;
     }
 
     /* Pure GPU-composited switch */
@@ -254,20 +403,20 @@
 
     /* Chat composer */
     .rb-composer-wrap {
-      position: relative; z-index: 8; padding: 10px 18px calc(12px + env(safe-area-inset-bottom));
+      position: relative; z-index: 8; padding: 10px 20px calc(12px + env(safe-area-inset-bottom));
       display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--line);
     }
     .rb-composer {
       width: 100%; max-width: 780px; display: flex; align-items: flex-end; gap: 8px;
-      background: var(--surface-2); border: 1px solid var(--line); border-radius: 20px; padding: 6px 8px 6px 14px;
+      background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; padding: 6px 8px 6px 14px;
     }
     .rb-composer textarea {
       flex: 1; min-height: 28px; max-height: 112px; border: 0; background: transparent;
-      resize: none; padding: 4px 0; line-height: 1.4; user-select: text;
+      resize: none; padding: 4px 0; line-height: 1.45; user-select: text;
     }
     .rb-send-btn {
-      width: 36px; height: 36px; border-radius: 50%; flex: 0 0 36px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff;
+      width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px;
+      background: var(--btn-bg); color: var(--btn-text); border: 1px solid var(--btn-border);
     }
     .rb-jump-btn {
       position: absolute; right: 24px; bottom: 18px; z-index: 9;
@@ -279,15 +428,19 @@
 
     /* Modal / Drawer */
     .rb-backdrop {
-      position: fixed; inset: 0; z-index: 50; background: rgba(12, 9, 18, 0.56);
-      display: flex; align-items: center; justify-content: center; padding: 16px;
+      position: fixed; inset: 0; z-index: 50; background: rgba(10, 8, 15, 0.56);
+      display: flex; align-items: center; justify-content: center; padding: 18px;
       opacity: 0; pointer-events: none;
     }
     .rb-backdrop[data-open="1"] { opacity: 1; pointer-events: auto; }
     .rb-modal {
-      width: 100%; max-width: 740px; max-height: 90dvh; overflow-y: auto;
-      background: var(--surface); border: 1px solid var(--line); border-radius: 22px;
-      padding: 20px; position: relative;
+      width: 100%; max-width: 720px; max-height: 90dvh; overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+      padding: 22px; position: relative;
+      box-shadow: 0 24px 60px rgba(8, 6, 14, 0.34);
+    }
+    .rb-modal-title {
+      font-family: var(--font-serif); font-size: 19px; font-weight: 600; letter-spacing: 0.01em;
     }
     .rb-drawer-wrap {
       position: fixed; inset: 0; z-index: 48; pointer-events: none; display: flex; justify-content: flex-end;
@@ -314,14 +467,73 @@
       font-size: 10px; font-weight: 700; margin-right: 6px;
     }
     .rb-toast {
-      position: fixed; left: 50%; bottom: 28px; z-index: 80;
+      position: fixed; left: 50%; bottom: 26px; z-index: 80;
       transform: translate3d(-50%, 24px, 0) scale(0.95); opacity: 0; pointer-events: none;
-      background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 99px;
-      font-size: 13px; font-weight: 600; white-space: nowrap;
+      background: var(--text); color: var(--bg); padding: 9px 18px; border-radius: 99px;
+      font-size: 12.5px; font-weight: 600; white-space: nowrap; letter-spacing: 0.02em;
     }
     .rb-toast[data-show="1"] { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
-    #app[data-consent="1"] .rb-toast { bottom: 92px; }
+    #app[data-consent="1"] .rb-toast { bottom: 132px; }
 
+    /* Background & Theme Studio controls */
+    .rb-sec-label {
+      font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; color: var(--text-3);
+      text-transform: uppercase; margin-bottom: 10px;
+    }
+    .rb-preset-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    }
+    .rb-preset-card {
+      padding: 10px 11px; border-radius: 13px; border: 1px solid var(--line);
+      background: var(--surface-2); display: flex; align-items: center; gap: 10px;
+      text-align: left; justify-content: flex-start;
+    }
+    .rb-preset-card[data-active="1"] {
+      border-color: var(--accent); background: var(--accent-soft);
+    }
+    .rb-preset-swatches {
+      display: flex; align-items: center; flex: 0 0 auto;
+    }
+    .rb-preset-swatches span {
+      width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--surface);
+      margin-left: -5px;
+    }
+    .rb-preset-swatches span:first-child { margin-left: 0; }
+    .rb-preset-meta { display: flex; flex-direction: column; min-width: 0; }
+    .rb-preset-meta strong { font-size: 12.5px; font-weight: 600; color: var(--text); line-height: 1.25; }
+    .rb-preset-meta span { font-family: var(--font-serif); font-style: italic; font-size: 11px; color: var(--text-3); }
+
+    .rb-bg-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+    }
+    .rb-bg-card {
+      padding: 6px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface-2);
+      display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: left;
+    }
+    .rb-bg-card[data-active="1"] {
+      border-color: var(--accent); background: var(--accent-soft);
+    }
+    .rb-bg-thumb {
+      width: 100%; aspect-ratio: 136 / 76; border-radius: 8px; display: block;
+      border: 1px solid var(--line);
+    }
+    .rb-bg-card-meta { padding: 0 4px 2px; display: flex; flex-direction: column; }
+    .rb-bg-card-meta strong { font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.3; }
+    .rb-bg-card-meta span { font-size: 11px; color: var(--text-3); }
+
+    .rb-slider-box {
+      padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .rb-slider-head {
+      display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; color: var(--text-2);
+    }
+    .rb-range-val { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+    .rb-range {
+      width: 100%; accent-color: var(--accent); cursor: pointer; margin: 0;
+    }
+
+    /* Avatar, segmented tabs, auth overlay & privacy veil */
     .rb-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .rb-swatch {
       width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; flex: 0 0 auto;
@@ -330,16 +542,16 @@
       box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
     }
     .rb-seg {
-      display: inline-flex; width: 100%; padding: 3px; border-radius: 12px;
+      display: inline-flex; width: 100%; padding: 3px; border-radius: 11px;
       background: var(--surface-2); border: 1px solid var(--line); gap: 3px;
     }
     .rb-seg-btn {
-      flex: 1; height: 30px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      flex: 1; height: 30px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
       color: var(--text-2); white-space: nowrap;
     }
     .rb-seg-btn[data-active="1"] {
-      background: var(--surface); color: var(--text);
-      box-shadow: 0 1px 3px rgba(15, 10, 24, 0.1);
+      background: var(--surface); color: var(--text); font-weight: 600;
+      box-shadow: 0 1px 3px rgba(15, 10, 24, 0.10);
     }
     html[data-theme="dark"] .rb-seg-btn[data-active="1"] {
       background: var(--surface-3); color: var(--text);
@@ -351,17 +563,17 @@
     }
     .rb-auth-overlay {
       position: fixed; inset: 0; z-index: 44; background: var(--bg);
-      display: flex; align-items: center; justify-content: center; padding: 20px;
+      display: flex; align-items: center; justify-content: center; padding: 24px;
       overflow-y: auto; opacity: 0; pointer-events: none; transition: opacity 200ms ease;
     }
     .rb-auth-overlay[data-show="1"] { opacity: 1; pointer-events: auto; }
     .rb-auth-card {
       width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--line);
-      border-radius: 24px; padding: 26px 22px; margin: auto;
-      box-shadow: 0 18px 50px rgba(15, 10, 24, 0.14);
+      border-radius: 22px; padding: 30px 26px; margin: auto;
+      box-shadow: 0 22px 56px rgba(10, 8, 16, 0.18);
     }
     .rb-chat-preview {
-      position: relative; overflow: hidden; border-radius: 16px; padding: 14px;
+      position: relative; overflow: hidden; border-radius: 14px; padding: 16px;
       background: var(--surface-2); border: 1px solid var(--line);
       display: flex; flex-direction: column; gap: 9px;
     }
@@ -378,34 +590,27 @@
     }
     .rb-privacy-veil[data-show="1"] { opacity: 1; pointer-events: auto; }
 
-    /* Profile & forms */
-    .rb-scroll-view { flex: 1; overflow-y: auto; padding: 24px 18px 88px; }
+    /* Profile, settings & forms */
+    .rb-scroll-view { flex: 1; overflow-y: auto; padding: 28px 24px 96px; }
     .rb-card {
-      background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 20px;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 22px;
     }
     .rb-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-    .rb-field label { font-size: 12px; font-weight: 600; color: var(--text-2); }
+    .rb-field label { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: 0.02em; }
     .rb-input {
-      width: 100%; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2);
+      width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2);
       padding: 9px 12px; user-select: text;
     }
     .rb-input:focus { border-color: var(--accent); background: var(--surface); }
     .rb-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
     .rb-back-btn { display: none; }
     .rb-mobile-only { display: none; }
-    .rb-mobile-tags { display: none; }
     textarea::placeholder, input::placeholder { color: var(--text-3); opacity: 1; }
 
     @media (max-width: 900px) {
       #app { flex-direction: column-reverse; }
       .rb-desktop-only { display: none !important; }
       .rb-mobile-only { display: inline-flex; }
-      .rb-mobile-tags {
-        display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
-        padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--line);
-        flex: 0 0 auto;
-      }
-      .rb-mobile-tags::-webkit-scrollbar { display: none; }
       .rb-rail {
         width: 100%; height: calc(60px + env(safe-area-inset-bottom)); flex: 0 0 auto;
         flex-direction: row; justify-content: space-around; padding: 4px 8px env(safe-area-inset-bottom);
@@ -420,11 +625,14 @@
       #app[data-tab="chats"]:not([data-mobile-chat="1"]) .rb-main { display: none; }
       .rb-back-btn { display: inline-flex; }
       .rb-grid-2 { grid-template-columns: 1fr; }
-      .rb-topbar { padding: 0 12px; }
+      .rb-preset-grid, .rb-bg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rb-topbar { padding: 0 14px; gap: 8px; }
+      .rb-filterbar { padding: 7px 12px; }
+      .rb-scroll-view { padding: 18px 14px 96px; }
       .rb-composer-wrap { padding: 8px 10px 10px; }
       .rb-toast { bottom: 76px; }
-      #app[data-consent="1"] .rb-toast { bottom: 184px; }
-      .rb-consent-bar { bottom: calc(68px + env(safe-area-inset-bottom)); padding: 10px 12px; }
+      .rb-consent-bar { left: 12px; right: 12px; width: auto; bottom: calc(68px + env(safe-area-inset-bottom)); padding: 11px 13px; }
+      #app[data-consent="1"] .rb-toast { bottom: 186px; }
     }
     @media (prefers-reduced-motion: reduce) {
       .press, .fade, .rb-drawer, .rb-drawer-scrim, .rb-backdrop, .rb-toast, .rb-jump-btn, .rb-consent-bar, .rb-switch-thumb, .rb-auth-overlay, .rb-privacy-veil { transition: none !important; }
@@ -435,14 +643,17 @@
   </style>
   <script>
     (function(){
-      var t = localStorage.getItem('rb_theme');
-      if (!t && matchMedia('(prefers-color-scheme: dark)').matches) t = 'dark';
-      if (t === 'dark') document.documentElement.dataset.theme = 'dark';
+      var raw = localStorage.getItem('rb_theme');
+      var darkSet = { velvet: 1, nocturne: 1, champagne: 1 };
+      var valid = { velvet: 1, ivory: 1, sakura: 1, nocturne: 1, celadon: 1, champagne: 1 };
+      var preset = valid[raw] ? raw : (raw === 'dark' ? 'velvet' : (raw === 'light' ? 'ivory' : (matchMedia('(prefers-color-scheme: dark)').matches ? 'velvet' : 'ivory')));
+      document.documentElement.dataset.preset = preset;
+      if (darkSet[preset]) document.documentElement.dataset.theme = 'dark';
     })();
   </script>
 </head>
 <body>
-  <div id="app" aria-label="Ribbon 丝带社区"></div>
+  <div id="app" aria-label="Ribbon 丝带画报"></div>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

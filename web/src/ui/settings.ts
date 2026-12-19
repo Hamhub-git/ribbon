@@ -9,7 +9,8 @@
 import { downloadRecoveryKeyFile, maskRecoveryKey } from '../store/auth';
 import type { AppState, Store, UserProfile } from '../store/fsm';
 import type { AppSettings, BubbleRadius, ChatFontSize } from '../store/settings';
-import type { ThemeMode } from '../theme';
+import type { ThemePresetId } from '../theme';
+import { createBackgroundStudio, type StudioHandle } from './appearance';
 import { AVATAR_GRADIENTS, cropAvatarToDataUrl } from './avatar';
 import { clear, el, icon, ICONS, makeSwitch, settingRow } from './dom';
 import type { PrivacyTab } from './privacy';
@@ -19,7 +20,8 @@ export interface SettingsHost {
   toast: (text: string) => void;
   onSaveProfile: (profile: UserProfile) => void;
   onUpdateSettings: (patch: Partial<AppSettings>, toastMsg?: string) => void;
-  onSetTheme: (theme: ThemeMode) => void;
+  onSelectPreset: (preset: ThemePresetId) => void;
+  onSetCustomBg: (dataUrl: string | null) => void;
   onLogout: (clearLocal: boolean) => void;
   onOpenPrivacy: (tab: PrivacyTab) => void;
   onVersionSecretTap: () => void;
@@ -35,7 +37,7 @@ export class SettingsView {
   private previewWm: HTMLElement | null = null;
   private previewIn: HTMLElement | null = null;
   private previewOut: HTMLElement | null = null;
-  private themeBtns = new Map<ThemeMode, HTMLButtonElement>();
+  private studio: StudioHandle | null = null;
   private fontBtns = new Map<ChatFontSize, HTMLButtonElement>();
   private radiusBtns = new Map<BubbleRadius, HTMLButtonElement>();
   private shieldBadge: HTMLElement | null = null;
@@ -332,6 +334,21 @@ export class SettingsView {
       )
     );
 
+    // === 2.5 Background & Atmosphere Studio ===
+    this.studio = createBackgroundStudio({
+      getState: () => this.host.store.get(),
+      toast: (t) => this.host.toast(t),
+      onSelectPreset: (preset) => this.host.onSelectPreset(preset),
+      onUpdateSettings: (patch, msg) => this.host.onUpdateSettings(patch, msg),
+      onSetCustomBg: (dataUrl) => this.host.onSetCustomBg(dataUrl),
+    });
+    const appearanceCard = el(
+      'section',
+      { className: 'rb-card' },
+      el('h3', { style: { margin: '0 0 14px', fontSize: '16px', display: 'inline-flex', alignItems: 'center', gap: '8px' } }, icon(ICONS.palette, 17), '背景与视觉氛围'),
+      this.studio.root
+    );
+
     // === 3. Chat Settings ===
     this.previewWm = el('div', { className: 'rb-chat-preview-wm', 'aria-hidden': 'true' });
     this.previewIn = el(
@@ -373,19 +390,6 @@ export class SettingsView {
       this.previewOut
     );
 
-    this.themeBtns.clear();
-    const themeSeg = el('div', { className: 'rb-seg', style: { width: 'auto' } });
-    ([['light', '日间', ICONS.sun], ['dark', '暗夜', ICONS.moon]] as const).forEach(([val, lbl, ic]) => {
-      const b = el('button', {
-        type: 'button',
-        className: 'rb-seg-btn press',
-        style: { padding: '0 12px' },
-        onClick: () => this.host.onSetTheme(val),
-      }, icon(ic, 14), lbl);
-      this.themeBtns.set(val, b);
-      themeSeg.appendChild(b);
-    });
-
     this.fontBtns.clear();
     const fontSeg = el('div', { className: 'rb-seg', style: { width: 'auto' } });
     ([[13, '小'], [14.5, '标准'], [16, '大']] as const).forEach(([val, lbl]) => {
@@ -418,7 +422,6 @@ export class SettingsView {
       { className: 'rb-card', style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       el('h3', { style: { margin: '0', fontSize: '16px' } }, '聊天设置'),
       this.previewBox,
-      settingRow('外观主题', '切换日间或暗夜配色，立即应用至全站与聊天画布。', themeSeg),
       settingRow('消息字号', '调整聊天画布内的文字大小（13px / 14.5px / 16px）。', fontSeg),
       settingRow('气泡圆角', '切换 Telegram 风格非对称气泡圆角弧度。', radiusSeg),
       el('div', { style: { height: '1px', background: 'var(--line)' } }),
@@ -496,14 +499,14 @@ export class SettingsView {
       'Ribbon v0.1.0 · MIT · 严格 SFW 社区'
     );
 
-    wrap.append(profileCard, accountCard, chatCard, shieldCard, footer);
+    wrap.append(profileCard, appearanceCard, chatCard, shieldCard, accountCard, footer);
     container.appendChild(wrap);
     this.sync(st);
   }
 
   sync(st: AppState): void {
     const s = st.settings;
-    for (const [k, b] of this.themeBtns) b.dataset.active = k === st.theme ? '1' : '0';
+    this.studio?.sync(st);
     for (const [k, b] of this.fontBtns) b.dataset.active = k === s.fontSize ? '1' : '0';
     for (const [k, b] of this.radiusBtns) b.dataset.active = k === s.bubbleRadius ? '1' : '0';
 

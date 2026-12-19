@@ -22,10 +22,21 @@ import {
 import { localDb } from '../store/idb';
 import { coarseToday, saveConsent } from '../store/privacy';
 import { seedDialogs, seedMessages, seedPosts, TAGS } from '../store/seed';
-import { saveSettings, type AppSettings } from '../store/settings';
-import { applyTheme, ART_PALETTES, getPalette, type ThemeMode } from '../theme';
+import {
+  BACKGROUND_STYLES,
+  saveSettings,
+  type AppSettings,
+} from '../store/settings';
+import {
+  applyThemePreset,
+  ART_PALETTES,
+  getPalette,
+  getPreset,
+  type ThemePresetId,
+} from '../theme';
 import type { PhysicsBridge } from '../wasm/physics';
 import type { WorkerIn } from '../worker/protocol';
+import type { StudioHandle } from './appearance';
 import { clear, el, icon, ICONS, makeSwitch, randomIdStr, settingRow } from './dom';
 import type { CreatorInspector } from './inspector';
 import type { PrivacyTab } from './privacy';
@@ -65,12 +76,11 @@ export class RibbonApp {
   private navInd!: HTMLElement;
   private navBtns = new Map<NavTab, HTMLButtonElement>();
   private unreadBadge!: HTMLElement;
-  private themeBtn!: HTMLButtonElement;
   private sidebar!: HTMLElement;
   private dialogList!: HTMLElement;
   private main!: HTMLElement;
   private topbar!: HTMLElement;
-  private mobileTags!: HTMLElement;
+  private filterBar!: HTMLElement;
   private stage!: HTMLElement;
   private composerWrap!: HTMLElement;
   private composerInput!: HTMLTextAreaElement;
@@ -81,6 +91,7 @@ export class RibbonApp {
   private settingsView!: HTMLElement;
   private settingsCtrl: SettingsView | null = null;
   private settingsLoading = false;
+  private activeStudioModal: StudioHandle | null = null;
   private authOverlay!: HTMLElement;
   private authMounted = false;
   private authLoading = false;
@@ -206,7 +217,7 @@ export class RibbonApp {
     }
 
     const st = this.store.get();
-    const palette = getPalette(st.theme);
+    const palette = getPalette(st.settings.themePreset);
     const measurePaint = st.consent.localPerf;
     const pt0 = measurePaint ? performance.now() : 0;
     if (st.tab === 'discover') {
@@ -260,11 +271,11 @@ export class RibbonApp {
     const composeBtn = el(
       'button',
       {
-        className: 'rb-nav-btn press',
+        className: 'rb-nav-btn rb-mobile-only press',
         'aria-label': '发布灵感',
         onClick: () => this.openComposeModal(),
       },
-      icon(ICONS.plus, 21),
+      icon(ICONS.plus, 20),
       el('span', null, '发布')
     );
 
@@ -279,12 +290,16 @@ export class RibbonApp {
       mkNav('settings', '设置', ICONS.settings)
     );
 
-    this.themeBtn = el('button', {
-      className: 'rb-icon-btn rb-rail-extra press',
-      title: '切换日间/暗夜主题',
-      'aria-label': '切换主题',
-      onClick: () => this.toggleTheme(),
-    });
+    const appearanceBtn = el(
+      'button',
+      {
+        className: 'rb-icon-btn rb-rail-extra press',
+        title: '视觉氛围与背景定制',
+        'aria-label': '背景与外观',
+        onClick: () => void this.openAppearance(),
+      },
+      icon(ICONS.palette, 18)
+    );
 
     const privacyBtn = el(
       'button',
@@ -301,8 +316,8 @@ export class RibbonApp {
       brand,
       nav,
       el('div', { className: 'rb-rail-spacer' }),
+      appearanceBtn,
       privacyBtn,
-      this.themeBtn,
     ];
     if (__RB_CREATOR_ENABLED__) {
       this.creatorBtn = el(
@@ -367,10 +382,11 @@ export class RibbonApp {
             'button',
             {
               className: 'rb-chip press',
-              title: '切换主题',
-              onClick: () => this.toggleTheme(),
+              title: '自定义聊天背景与氛围主题',
+              onClick: () => void this.openAppearance(),
             },
-            '主题'
+            icon(ICONS.palette, 13),
+            '背景'
           )
         ),
         search,
@@ -521,7 +537,7 @@ export class RibbonApp {
 
     this.profileView = el('div', { className: 'rb-scroll-view', hidden: true });
     this.settingsView = el('div', { className: 'rb-scroll-view', hidden: true });
-    this.mobileTags = el('div', { className: 'rb-mobile-tags', 'aria-label': '分类标签' });
+    this.filterBar = el('div', { className: 'rb-filterbar', 'aria-label': '灵感分类' });
     this.stage = el(
       'div',
       { style: { flex: '1', minHeight: '0', display: 'flex', flexDirection: 'column', position: 'relative' } },
@@ -531,7 +547,7 @@ export class RibbonApp {
       this.profileView,
       this.settingsView
     );
-    this.main = el('main', { className: 'rb-main' }, this.topbar, this.mobileTags, this.stage);
+    this.main = el('main', { className: 'rb-main' }, this.topbar, this.filterBar, this.stage);
 
     // 4. Spring modal backdrop
     this.modalBox = el('div', { className: 'rb-modal', role: 'dialog', 'aria-modal': 'true' });
@@ -556,23 +572,25 @@ export class RibbonApp {
       { className: 'rb-consent-bar', role: 'region', 'aria-label': 'Cookie 与埋点告知', 'data-show': '0', hidden: true },
       el(
         'div',
-        { style: { flex: '1', minWidth: '220px', fontSize: '12.5px', color: 'var(--text-2)', lineHeight: '1.5' } },
+        { style: { fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.55' } },
         el('strong', { style: { color: 'var(--text)' } }, '0 追踪 Cookie · 0 第三方埋点：'),
-        'Ribbon 仅使用严格必要的本地存储（主题、离线缓存与仅存本机的 1v1 E2EE 记录）。',
+        '仅使用严格必要本地存储与仅存本机的 1v1 E2EE 记录。',
         el('button', {
           style: { color: 'var(--accent)', fontWeight: '600', display: 'inline', textDecoration: 'underline', marginLeft: '4px' },
           onClick: () => void this.openPrivacy('policy'),
-        }, '阅读隐私政策')
+        }, '隐私政策')
       ),
       el(
         'div',
-        { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+        { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } },
         el('button', {
           className: 'rb-btn-soft press',
+          style: { height: '30px', fontSize: '12px', padding: '0 10px' },
           onClick: () => void this.openPrivacy('cookies'),
         }, '自定义 / 审计'),
         el('button', {
           className: 'rb-btn-primary press',
+          style: { height: '30px', fontSize: '12px', padding: '0 12px' },
           onClick: () => {
             const next = { v: 1 as const, necessary: true as const, localPerf: false, updatedAt: coarseToday() };
             saveConsent(next);
@@ -637,7 +655,7 @@ export class RibbonApp {
   }
 
   private measureCanvases(): void {
-    const palette = getPalette(this.store.get().theme);
+    const palette = getPalette(this.store.get().settings.themePreset);
     const fr = this.feedWrap.getBoundingClientRect();
     if (fr.width > 0 && fr.height > 0) this.feedCanvas.resize(fr.width, fr.height, palette);
     const cr = this.chatWrap.getBoundingClientRect();
@@ -667,23 +685,15 @@ export class RibbonApp {
     }
   }
 
-  private toggleTheme(): void {
-    haptic('light');
-    const next = this.store.get().theme === 'dark' ? 'light' : 'dark';
-    applyTheme(next);
-    syncTgHeader(next);
-    this.store.patch({ theme: next });
-  }
-
   private syncWallpaperPalette(force = false): void {
     if (!this.bridge) return;
     const st = this.store.get();
     const dlg = st.dialogs.find((d) => d.id === st.activePeerId);
-    const isE2ee = dlg?.kind === 'secret';
-    const key = `${st.theme}:${isE2ee ? 'e2ee' : 'cloud'}`;
+    const isE2ee = st.tab === 'chats' && dlg?.kind === 'secret';
+    const key = `${st.settings.themePreset}:${isE2ee ? 'e2ee' : 'cloud'}`;
     if (!force && key === this.lastWallpaperKey) return;
     this.lastWallpaperKey = key;
-    const p = getPalette(st.theme);
+    const p = getPalette(st.settings.themePreset);
     const c = isE2ee ? p.wallpaperE2ee : p.wallpaper;
     this.bridge.e.wallpaper_palette(
       c[0], c[1], c[2],
@@ -707,9 +717,7 @@ export class RibbonApp {
     this.root.dataset.tab = st.tab;
     this.root.dataset.mobileChat = st.mobileChatOpen ? '1' : '0';
 
-    if (changed.has('theme')) {
-      clear(this.themeBtn);
-      this.themeBtn.appendChild(icon(st.theme === 'dark' ? ICONS.sun : ICONS.moon, 19));
+    if (changed.has('theme') || changed.has('settings')) {
       this.syncWallpaperPalette(true);
       this.wake();
     }
@@ -718,7 +726,7 @@ export class RibbonApp {
       for (const [k, btn] of this.navBtns) btn.dataset.active = k === st.tab ? '1' : '0';
       this.sidebar.hidden = st.tab !== 'chats';
       this.feedWrap.hidden = st.tab !== 'discover';
-      this.mobileTags.hidden = st.tab !== 'discover';
+      this.filterBar.hidden = st.tab !== 'discover';
       this.chatWrap.hidden = st.tab !== 'chats';
       this.composerWrap.hidden = st.tab !== 'chats';
       this.profileView.hidden = st.tab !== 'profile';
@@ -742,7 +750,7 @@ export class RibbonApp {
       this.renderDialogs();
     }
 
-    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport') || changed.has('privacy') || changed.has('settings')) {
+    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('posts') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport') || changed.has('privacy') || changed.has('settings') || changed.has('customBgDataUrl')) {
       this.renderTopbar();
       this.syncWallpaperPalette();
     }
@@ -758,8 +766,12 @@ export class RibbonApp {
       if (st.tab === 'chats') this.ensureSecretForActive();
     }
 
-    if (changed.has('settings') || changed.has('activePeerId') || changed.has('secrets') || changed.has('tab') || changed.has('profile')) {
+    if (changed.has('settings') || changed.has('customBgDataUrl') || changed.has('activePeerId') || changed.has('secrets') || changed.has('tab') || changed.has('profile')) {
       this.syncChatSettings();
+    }
+
+    if (this.activeStudioModal && (changed.has('settings') || changed.has('customBgDataUrl') || changed.has('theme'))) {
+      this.activeStudioModal.sync(st);
     }
 
     if (changed.has('authChecked') || changed.has('account')) {
@@ -801,7 +813,7 @@ export class RibbonApp {
       this.renderProfileView();
     }
 
-    if (st.tab === 'settings' && (changed.has('settings') || changed.has('theme') || changed.has('profile') || changed.has('account'))) {
+    if (st.tab === 'settings' && (changed.has('settings') || changed.has('customBgDataUrl') || changed.has('theme') || changed.has('profile') || changed.has('account'))) {
       this.settingsCtrl?.mount(this.settingsView);
     }
 
@@ -843,46 +855,74 @@ export class RibbonApp {
     if (this.store.get().tab === 'chats') this.ensureSecretForActive();
   }
 
+  private buildMasthead(sub: string): HTMLElement {
+    return el(
+      'div',
+      { className: 'rb-masthead' },
+      el('span', { className: 'rb-wordmark' }, 'Ribbon'),
+      el('span', { className: 'rb-wordmark-sep', 'aria-hidden': 'true' }),
+      el('span', { className: 'rb-wordmark-sub' }, sub)
+    );
+  }
+
+  private buildAppearanceTopBtn(): HTMLButtonElement {
+    return el(
+      'button',
+      {
+        className: 'rb-btn-soft press',
+        style: { flex: '0 0 auto', padding: '0 11px' },
+        title: '自定义氛围主题与背景样式',
+        'aria-label': '外观与背景',
+        onClick: () => void this.openAppearance(),
+      },
+      el('span', { className: 'rb-swatch-dot', 'aria-hidden': 'true' }),
+      el('span', { className: 'rb-desktop-only' }, '外观')
+    );
+  }
+
   private renderTopbar(): void {
     const st = this.store.get();
     clear(this.topbar);
 
     if (st.tab === 'discover') {
-      const chips = el('div', { className: 'rb-chips rb-desktop-only', style: { flex: '1', minWidth: '0' } });
-      clear(this.mobileTags);
+      // Ordered editorial category strip in dedicated second tier (never crowds the masthead!)
+      clear(this.filterBar);
+      const tabRow = el('div', { className: 'rb-chips', style: { flex: '1', minWidth: '0' } });
       for (const tag of TAGS) {
-        const mkChip = () =>
+        tabRow.appendChild(
           el(
             'button',
             {
-              className: 'rb-chip press',
+              className: 'rb-tab-chip press',
               'data-active': st.activeTag === tag ? '1' : '0',
               onClick: () => this.store.patch({ activeTag: tag }),
             },
             tag
-          );
-        chips.appendChild(mkChip());
-        this.mobileTags.appendChild(mkChip());
+          )
+        );
       }
-
-      const spacer = el('div', { className: 'rb-mobile-only', style: { flex: '1' } });
-      const pill = this.buildProtoPill(st);
-      const themeTopBtn = el(
-        'button',
-        {
-          className: 'rb-icon-btn rb-mobile-only press',
-          style: { flex: '0 0 auto' },
-          title: '切换日间/暗夜主题',
-          'aria-label': '切换主题',
-          onClick: () => this.toggleTheme(),
-        },
-        icon(st.theme === 'dark' ? ICONS.sun : ICONS.moon, 17)
+      const preset = getPreset(st.settings.themePreset);
+      const bgLabel = st.customBgDataUrl
+        ? '自定义背景'
+        : BACKGROUND_STYLES.find((b) => b.id === st.settings.bgStyle)?.name ?? '极光';
+      const count = this.filteredPosts().length;
+      this.filterBar.appendChild(
+        el(
+          'div',
+          { className: 'rb-filterbar-inner' },
+          tabRow,
+          el('span', { className: 'rb-filter-meta rb-desktop-only' }, `${count} 篇画报 · ${preset.name} / ${bgLabel}`)
+        )
       );
+
+      const spacer = el('div', { style: { flex: '1' } });
+      const pill = this.buildProtoPill(st);
+      const appearBtn = this.buildAppearanceTopBtn();
       const promoBtn = el(
         'button',
         {
           className: 'rb-btn-soft press',
-          style: { flex: '0 0 auto', padding: '0 10px' },
+          style: { flex: '0 0 auto', padding: '0 11px' },
           title: '生成 X / Telegram 推广名片',
           'aria-label': '推广卡',
           onClick: () => this.openProfileShareModal(),
@@ -897,11 +937,11 @@ export class RibbonApp {
           style: { flex: '0 0 auto' },
           onClick: () => this.openComposeModal(),
         },
-        icon(ICONS.plus, 16, 2.2),
+        icon(ICONS.plus, 15, 2),
         el('span', null, '发布')
       );
 
-      this.topbar.append(el('span', { className: 'rb-wordmark' }, 'Ribbon'), chips, spacer, pill, themeTopBtn, promoBtn, pubBtn);
+      this.topbar.append(this.buildMasthead('丝带画报'), spacer, pill, appearBtn, promoBtn, pubBtn);
       return;
     }
 
@@ -947,7 +987,7 @@ export class RibbonApp {
         el(
           'div',
           { className: isE2ee ? 'rb-dlg-name e2ee' : 'rb-dlg-name', style: { fontSize: '15px' } },
-          isE2ee ? icon(ICONS.lock, 14, 2.2) : null,
+          isE2ee ? icon(ICONS.lock, 14, 2) : null,
           dlg.name
         ),
         el('div', { style: { fontSize: '12px', color: isE2ee ? 'var(--e2ee)' : 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' } }, subText)
@@ -964,7 +1004,7 @@ export class RibbonApp {
             title: '查看 1v1 E2EE 指纹、密钥轮换与阅后即焚',
             onClick: () => this.openE2eeModal(dlg),
           },
-          meta ? mini : icon(ICONS.lock, 15, 2.1),
+          meta ? mini : icon(ICONS.lock, 15, 1.9),
           el('span', null, 'E2EE')
         );
       } else {
@@ -979,36 +1019,37 @@ export class RibbonApp {
         );
       }
 
-      this.topbar.append(back, av, info, secBtn);
+      const bgBtn = el(
+        'button',
+        {
+          className: 'rb-icon-btn press',
+          title: '自定义聊天背景与氛围主题',
+          'aria-label': '背景与外观',
+          onClick: () => void this.openAppearance(),
+        },
+        icon(ICONS.palette, 18)
+      );
+
+      this.topbar.append(back, av, info, secBtn, bgBtn);
       return;
     }
 
     if (st.tab === 'settings') {
       this.topbar.append(
-        el('span', { className: 'rb-wordmark' }, '设置'),
+        this.buildMasthead('偏好设置'),
         el('div', { style: { flex: '1' } }),
         this.buildProtoPill(st),
-        el(
-          'button',
-          { className: 'rb-btn-soft press', onClick: () => this.toggleTheme() },
-          icon(st.theme === 'dark' ? ICONS.sun : ICONS.moon, 15),
-          st.theme === 'dark' ? '日间' : '暗夜'
-        )
+        this.buildAppearanceTopBtn()
       );
       return;
     }
 
     // Profile topbar
     this.topbar.append(
-      el('span', { className: 'rb-wordmark' }, '我的 & 推广中心'),
+      this.buildMasthead('个人名片'),
       el('div', { style: { flex: '1' } }),
       this.buildProtoPill(st),
-      el(
-        'button',
-        { className: 'rb-btn-soft press', onClick: () => this.toggleTheme() },
-        icon(st.theme === 'dark' ? ICONS.sun : ICONS.moon, 15),
-        st.theme === 'dark' ? '日间' : '暗夜'
-      )
+      this.buildAppearanceTopBtn()
     );
   }
 
@@ -1263,6 +1304,7 @@ export class RibbonApp {
 
   private closeModal(): void {
     this.modalOpen = false;
+    this.activeStudioModal = null;
     const cur = this.store.get();
     if (cur.consent.updatedAt === null && cur.account !== null) {
       this.consentBar.hidden = false;
@@ -1904,11 +1946,19 @@ export class RibbonApp {
     const s = st.settings;
     const protectedChat = this.isChatProtected();
     const watermarkText = protectedChat && s.showWatermark ? st.profile.handle : null;
+    const backdropOpts = {
+      style: s.bgStyle,
+      intensity: s.bgIntensity,
+      dimmer: s.bgDimmer,
+      customImageUrl: st.customBgDataUrl,
+    };
+    this.feedCanvas.setBackdrop(backdropOpts, s.bgApplyGlobal);
     this.chatCanvas.applySettings({
       fontSize: s.fontSize,
       bubbleRadius: s.bubbleRadius,
       compactSpacing: s.compactSpacing,
       watermarkText,
+      backdrop: backdropOpts,
     });
     this.composerInput.placeholder = s.enterToSend
       ? '输入消息…（Enter 发送，Shift+Enter 换行）'
@@ -2038,6 +2088,7 @@ export class RibbonApp {
         account: null,
         authChecked: true,
         sessionOnly: false,
+        customBgDataUrl: null,
         tab: 'discover',
         mobileChatOpen: false,
         posts: seedPosts(),
@@ -2101,12 +2152,36 @@ export class RibbonApp {
     if (toastMsg) this.showToast(toastMsg);
   }
 
-  private setTheme(next: ThemeMode): void {
-    if (this.store.get().theme === next) return;
+  private handleSelectPreset(presetId: ThemePresetId): void {
     haptic('light');
-    applyTheme(next);
-    syncTgHeader(next);
-    this.store.patch({ theme: next });
+    const mode = applyThemePreset(presetId);
+    syncTgHeader(mode);
+    const st = this.store.get();
+    const nextSettings: AppSettings = { ...st.settings, themePreset: presetId };
+    saveSettings(nextSettings);
+    this.store.patch({ theme: mode, settings: nextSettings });
+  }
+
+  private handleSetCustomBg(dataUrl: string | null): void {
+    const st = this.store.get();
+    this.store.patch({ customBgDataUrl: dataUrl });
+    if (!st.privacy.ephemeralMode) {
+      if (dataUrl) void localDb.saveCustomBg(dataUrl);
+      else void localDb.clearCustomBg();
+    }
+  }
+
+  async openAppearance(): Promise<void> {
+    const mod = await import('./appearance');
+    this.activeStudioModal = mod.openAppearanceModal({
+      getState: () => this.store.get(),
+      toast: (t) => this.showToast(t),
+      onSelectPreset: (p) => this.handleSelectPreset(p),
+      onUpdateSettings: (patch, msg) => this.handleUpdateSettings(patch, msg),
+      onSetCustomBg: (u) => this.handleSetCustomBg(u),
+      showModal: (nodes) => this.openModal(nodes),
+      closeModal: () => this.closeModal(),
+    });
   }
 
   private async ensureSettingsView(): Promise<void> {
@@ -2123,7 +2198,8 @@ export class RibbonApp {
       toast: (t) => this.showToast(t),
       onSaveProfile: (p) => this.handleSaveProfile(p),
       onUpdateSettings: (patch, msg) => this.handleUpdateSettings(patch, msg),
-      onSetTheme: (theme) => this.setTheme(theme),
+      onSelectPreset: (preset) => this.handleSelectPreset(preset),
+      onSetCustomBg: (dataUrl) => this.handleSetCustomBg(dataUrl),
       onLogout: (clearLocal) => void this.handleLogout(clearLocal),
       onOpenPrivacy: (tab) => void this.openPrivacy(tab),
       onVersionSecretTap: () => {

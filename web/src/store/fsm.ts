@@ -97,6 +97,7 @@ export interface AppState {
   consent: ConsentState;
   privacy: PrivacySettings;
   settings: AppSettings;
+  customBgDataUrl: string | null;
   account: AnonAccount | null;
   authChecked: boolean;
   sessionOnly: boolean;
