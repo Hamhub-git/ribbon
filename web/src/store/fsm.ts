@@ -1,8 +1,10 @@
 import type { ThemeMode } from '../theme';
 import type { TransportMode, WireEvent, SecretChatMeta } from '../worker/protocol';
 import type { ConsentState, PrivacySettings } from './privacy';
+import type { AnonAccount } from './auth';
+import type { AppSettings } from './settings';
 
-export type NavTab = 'discover' | 'chats' | 'profile';
+export type NavTab = 'discover' | 'chats' | 'profile' | 'settings';
 export type ConnState = 'booting' | 'handshaking' | 'ready' | 'reconnecting';
 export type DialogKind = 'secret' | 'group' | 'channel';
 export type MsgStatus = 'sending' | 'sent' | 'read';
@@ -56,10 +58,13 @@ export interface ChatMessage {
 }
 
 export interface UserProfile {
+  accountId?: string;
   displayName: string;
   handle: string;
   bio: string;
   inviteCode: string;
+  avatarColor?: string;
+  avatarDataUrl?: string;
 }
 
 export interface BootMetrics {
@@ -91,6 +96,11 @@ export interface AppState {
   inspectorOpen: boolean;
   consent: ConsentState;
   privacy: PrivacySettings;
+  settings: AppSettings;
+  account: AnonAccount | null;
+  authChecked: boolean;
+  sessionOnly: boolean;
+  creatorUnlocked: boolean;
   posts: Post[];
   dialogs: Dialog[];
   messages: Record<number, ChatMessage[]>;

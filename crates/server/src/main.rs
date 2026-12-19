@@ -31,6 +31,7 @@ struct Hub {
     next_post_id: AtomicI64,
     next_client_id: AtomicU64,
     dist_dir: PathBuf,
+    creator_key_hash: Option<String>,
 }
 
 impl Hub {
@@ -45,6 +46,10 @@ impl Hub {
                 .open(p)
                 .ok()
         });
+        let creator_key_hash = std::env::var("RIBBON_CREATOR_KEY_HASH")
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
         Self {
             clients: Mutex::new(HashMap::new()),
             vault,
@@ -54,6 +59,7 @@ impl Hub {
             next_post_id: AtomicI64::new(2_000),
             next_client_id: AtomicU64::new(1),
             dist_dir,
+            creator_key_hash,
         }
     }
 
@@ -298,6 +304,47 @@ async fn handle_http(mut stream: TcpStream, hub: Arc<Hub>) {
         }
     }
 
+    if path_only == "/api/creator/verify" && method == "POST" {
+        let header_end = buf[..n]
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|p| p + 4)
+            .unwrap_or(n);
+        let mut content_len: usize = 0;
+        for line in String::from_utf8_lossy(&buf[..header_end]).lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("content-length") {
+                    content_len = v.trim().parse::<usize>().unwrap_or(0).min(1024);
+                }
+            }
+        }
+        let mut body_bytes = buf[header_end..n].to_vec();
+        while body_bytes.len() < content_len {
+            let mut extra = [0u8; 512];
+            let need = (content_len - body_bytes.len()).min(extra.len());
+            match stream.read(&mut extra[..need]).await {
+                Ok(m) if m > 0 => body_bytes.extend_from_slice(&extra[..m]),
+                _ => break,
+            }
+        }
+        let Some(expected) = hub.creator_key_hash.as_deref() else {
+            write_response(&mut stream, "403 Forbidden", "application/json; charset=utf-8", "no-store", None, None, true, b"{\"ok\":false,\"configured\":false}").await;
+            return;
+        };
+        let body_str = String::from_utf8_lossy(&body_bytes);
+        let provided = extract_json_hex_field(&body_str, "hash");
+        let matched = provided
+            .as_deref()
+            .map(|h| ct_eq_bytes(h.as_bytes(), expected.as_bytes()))
+            .unwrap_or(false);
+        if matched {
+            write_response(&mut stream, "200 OK", "application/json; charset=utf-8", "no-store", None, None, true, b"{\"ok\":true,\"configured\":true}").await;
+        } else {
+            write_response(&mut stream, "403 Forbidden", "application/json; charset=utf-8", "no-store", None, None, true, b"{\"ok\":false,\"configured\":true}").await;
+        }
+        return;
+    }
+
     if path_only == "/health" {
         let body = format!(
             "{{\"ok\":true,\"protocol\":\"MTProto 2.0\",\"clients\":{},\"cloud_records\":{}}}",
@@ -451,6 +498,32 @@ async fn handle_http(mut stream: TcpStream, hub: Arc<Hub>) {
     }
 }
 
+fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn extract_json_hex_field(body: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let idx = body.find(&needle)?;
+    let rest = body[idx + needle.len()..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    let val = &rest[..end];
+    if val.len() == 64 && val.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(val.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
 fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
@@ -503,4 +576,4 @@ async fn write_response(
     let _ = stream.shutdown().await;
 }
 
-const PRIVACY_HTML: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>隐私政策 · Ribbon 丝带社区</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;max-width:740px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1c1620;background:#fdfbfc}h1,h2{letter-spacing:-.02em}a{color:#e84c88}code{background:#f3ebf0;padding:2px 6px;border-radius:6px}ul{padding-left:20px}</style></head><body><h1>Ribbon 隐私政策（v1.0 · 2026-12-19）</h1><p>Ribbon 以 <strong>Telegram 级隐私最小化</strong> 为基础：不出售数据、不投放行为广告、不接入任何第三方埋点 SDK，<code>document.cookie</code> 默认为空（0 个追踪 Cookie）。</p><h2>1. 我们不收集的数据</h2><ul><li>手机号、实名证件、通讯录、精准定位（GPS）、设备 IMEI/IDFA、广告标识符。</li><li>第三方追踪 Cookie 或跨站行为埋点；服务端不记录客户端 IP 与 User-Agent 访问日志。</li><li>1v1 私密聊天明文及本地 DH 会话密钥。</li></ul><h2>2. 仅存本机的数据</h2><ul><li><code>localStorage</code>：仅存主题 <code>rb_theme</code>、同意记录（仅精确到日期）<code>rb_consent_v1</code>、数据最小化开关 <code>rb_privacy_v1</code>。</li><li><code>IndexedDB (ribbon_local_v1)</code>：离线缓存、乐观发送队列、用户本地上传并已剥离 EXIF/GPS 的图片、仅存本机的 1v1 E2EE 聊天记录（开启无痕模式后不落盘）。</li><li>可选本地性能统计（INP/FPS/绘制耗时）：默认关闭，开启后仅留存内存，不上传任何服务器。</li></ul><h2>3. 云端加密与 1v1 默认 E2EE</h2><p>公开频道、群组与帖子采用 MTProto 2.0 传输加密及服务端 AES-256-IGE + HMAC-SHA256 静态加密以支持多端同步。1v1 私密聊天默认启用独立 MODP-2048 DH + 双层 AES-256-IGE 端到端加密（支持 12×12 视觉指纹、PFS 每 100 条轮换、阅后即焚 TTL），服务端严格盲中继密文。</p><h2>4. 你的权利</h2><p>在应用内打开 <a href="/?page=privacy">隐私与数据安全</a> 即可随时修改 Cookie/埋点偏好、开启无痕模式、设置本地保留期限、一键导出个人数据 JSON（不含私钥），或彻底抹除全部本地数据。</p><p><a href="/">← 返回 Ribbon 丝带社区</a></p></body></html>"#;
+const PRIVACY_HTML: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>隐私政策 · Ribbon 丝带社区</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;max-width:740px;margin:40px auto;padding:0 20px;line-height:1.7;color:#1c1620;background:#fdfbfc}h1,h2{letter-spacing:-.02em}a{color:#e84c88}code{background:#f3ebf0;padding:2px 6px;border-radius:6px}ul{padding-left:20px}</style></head><body><h1>Ribbon 隐私政策（v1.1 · 2026-12-19）</h1><p>Ribbon 以 <strong>Telegram 级隐私最小化</strong> 为基础：不出售数据、不投放行为广告、不接入任何第三方埋点 SDK，<code>document.cookie</code> 默认为空（0 个追踪 Cookie）。</p><h2>1. 我们不收集的数据</h2><ul><li>手机号、电子邮箱、真实姓名与实名证件、通讯录、精准定位（GPS）、设备 IMEI/IDFA、广告标识符。</li><li>第三方追踪 Cookie 或跨站行为埋点；服务端不记录客户端 IP 与 User-Agent 访问日志。</li><li>匿名恢复密钥、1v1 私密聊天明文及本地 DH 会话密钥。</li></ul><h2>2. 匿名登录与仅存本机的数据</h2><ul><li><strong>纯匿名机制</strong>：仅支持 152-bit 随机熵 + SHA-256 校验位的恢复密钥（<code>RB-XXXX-…</code>）注册与登录，密钥永不上传服务器，丢失无法找回；勾选「一次性会话」后关闭浏览器即退出。</li><li><code>localStorage</code>：仅存主题 <code>rb_theme</code>、匿名会话标识（仅含不透明 <code>accountId</code>，不含密钥）<code>rb_session_v1</code>、聊天外观与截屏保护设置 <code>rb_settings_v1</code>、同意记录（仅精确到日期）<code>rb_consent_v1</code>、数据最小化开关 <code>rb_privacy_v1</code>。</li><li><code>IndexedDB (ribbon_local_v1)</code>：离线缓存、乐观发送队列、匿名资料与恢复密钥（一次性会话/无痕模式下不落盘）、用户本地上传并已剥离 EXIF/GPS 的头像与图片、仅存本机的 1v1 E2EE 聊天记录。</li><li>可选本地性能统计（INP/FPS/绘制耗时）：默认关闭，开启后仅留存内存，不上传任何服务器。</li></ul><h2>3. 云端加密、1v1 默认 E2EE 与截屏保护</h2><p>公开频道、群组与帖子采用 MTProto 2.0 传输加密及服务端 AES-256-IGE + HMAC-SHA256 静态加密以支持多端同步。1v1 私密聊天默认启用独立 MODP-2048 DH + 双层 AES-256-IGE 端到端加密（支持 12×12 视觉指纹、PFS 每 100 条轮换、阅后即焚 TTL 与 E2EE 截屏策略同步），服务端严格盲中继密文。默认关闭「允许对方截图」：Rust + Tauri 2 桌面端调用系统级窗口防截屏（<code>WDA_EXCLUDEFROMCAPTURE</code> / <code>NSWindowSharingNone</code>）；Web 浏览器受限于沙盒无法彻底拦截外部系统截屏或手机翻拍，仅能尽力提供禁右键/拖拽、打印隐藏、截屏快捷键闪隐告警、失焦遮罩与仅本机绘制的微水印。</p><h2>4. 你的权利</h2><p>在应用内打开 <a href="/?page=privacy">隐私与数据安全</a> 即可随时修改 Cookie/埋点偏好、开启无痕模式、设置本地保留期限、一键导出个人数据 JSON（严格排除匿名恢复密钥及所有私钥），或彻底抹除全部本地数据。</p><p><a href="/">← 返回 Ribbon 丝带社区</a></p></body></html>"#;

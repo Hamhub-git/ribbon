@@ -91,6 +91,7 @@
       width: 42px; height: 42px; border-radius: 14px; margin-bottom: 10px;
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
       color: #fff; flex: 0 0 auto;
+      display: inline-flex; align-items: center; justify-content: center;
     }
     .rb-nav {
       position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%;
@@ -181,7 +182,8 @@
     }
     .rb-proto-pill {
       height: 28px; padding: 0 10px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
-      background: var(--surface-2); color: var(--text-2); font-family: var(--mono); flex: 0 0 auto;
+      background: var(--surface-2); color: var(--text-2); flex: 0 0 auto;
+      display: inline-flex; align-items: center; gap: 6px;
     }
     .rb-proto-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
     .rb-btn-primary {
@@ -318,6 +320,63 @@
       font-size: 13px; font-weight: 600; white-space: nowrap;
     }
     .rb-toast[data-show="1"] { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+    #app[data-consent="1"] .rb-toast { bottom: 92px; }
+
+    .rb-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .rb-swatch {
+      width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; flex: 0 0 auto;
+    }
+    .rb-swatch[data-active="1"] {
+      box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text);
+    }
+    .rb-seg {
+      display: inline-flex; width: 100%; padding: 3px; border-radius: 12px;
+      background: var(--surface-2); border: 1px solid var(--line); gap: 3px;
+    }
+    .rb-seg-btn {
+      flex: 1; height: 30px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      color: var(--text-2); white-space: nowrap;
+    }
+    .rb-seg-btn[data-active="1"] {
+      background: var(--surface); color: var(--text);
+      box-shadow: 0 1px 3px rgba(15, 10, 24, 0.1);
+    }
+    html[data-theme="dark"] .rb-seg-btn[data-active="1"] {
+      background: var(--surface-3); color: var(--text);
+    }
+    .rb-key-box {
+      font-family: var(--mono); font-size: 13px; line-height: 1.55; letter-spacing: 0.04em;
+      background: var(--surface-2); border: 1px dashed var(--line); border-radius: 12px;
+      padding: 12px; word-break: break-all; user-select: all; color: var(--text); text-align: center;
+    }
+    .rb-auth-overlay {
+      position: fixed; inset: 0; z-index: 44; background: var(--bg);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+      overflow-y: auto; opacity: 0; pointer-events: none; transition: opacity 200ms ease;
+    }
+    .rb-auth-overlay[data-show="1"] { opacity: 1; pointer-events: auto; }
+    .rb-auth-card {
+      width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--line);
+      border-radius: 24px; padding: 26px 22px; margin: auto;
+      box-shadow: 0 18px 50px rgba(15, 10, 24, 0.14);
+    }
+    .rb-chat-preview {
+      position: relative; overflow: hidden; border-radius: 16px; padding: 14px;
+      background: var(--surface-2); border: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 9px;
+    }
+    .rb-chat-preview-wm {
+      position: absolute; inset: -30%; display: flex; align-items: center; justify-content: center;
+      transform: rotate(-18deg); font-size: 12px; font-weight: 600; color: var(--text);
+      opacity: 0.05; pointer-events: none; white-space: nowrap; overflow: hidden;
+    }
+    .rb-privacy-veil {
+      position: absolute; inset: 0; z-index: 12; background: var(--surface);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+      text-align: center; padding: 24px; cursor: pointer;
+    }
+    .rb-privacy-veil[data-show="1"] { opacity: 1; pointer-events: auto; }
 
     /* Profile & forms */
     .rb-scroll-view { flex: 1; overflow-y: auto; padding: 24px 18px 88px; }
@@ -355,7 +414,7 @@
       .rb-brand, .rb-rail-spacer, .rb-rail-extra { display: none; }
       .rb-nav { flex-direction: row; justify-content: space-around; }
       .rb-nav-ind { display: none; }
-      .rb-nav-btn { width: 64px; height: 48px; }
+      .rb-nav-btn { width: 58px; height: 48px; }
       .rb-sidebar { width: 100%; flex: 1 1 auto; border-right: 0; }
       #app[data-mobile-chat="1"] .rb-sidebar { display: none; }
       #app[data-tab="chats"]:not([data-mobile-chat="1"]) .rb-main { display: none; }
@@ -364,10 +423,14 @@
       .rb-topbar { padding: 0 12px; }
       .rb-composer-wrap { padding: 8px 10px 10px; }
       .rb-toast { bottom: 76px; }
+      #app[data-consent="1"] .rb-toast { bottom: 184px; }
       .rb-consent-bar { bottom: calc(68px + env(safe-area-inset-bottom)); padding: 10px 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .press, .fade, .rb-drawer, .rb-drawer-scrim, .rb-backdrop, .rb-toast, .rb-jump-btn, .rb-consent-bar, .rb-switch-thumb { transition: none !important; }
+      .press, .fade, .rb-drawer, .rb-drawer-scrim, .rb-backdrop, .rb-toast, .rb-jump-btn, .rb-consent-bar, .rb-switch-thumb, .rb-auth-overlay, .rb-privacy-veil { transition: none !important; }
+    }
+    @media print {
+      body[data-print-block="1"] { display: none !important; }
     }
   </style>
   <script>

@@ -20,6 +20,7 @@ export interface SecretChatMeta {
   rekeyCount: number;
   messagesSinceRekey: number;
   ttlSeconds: number;
+  allowScreenshots: boolean;
 }
 
 export type WorkerIn =
@@ -31,7 +32,10 @@ export type WorkerIn =
   | { type: 'init_secret'; chatId: number }
   | { type: 'send_secret'; chatId: number; randomId: string; text: string }
   | { type: 'rekey_secret'; chatId: number }
-  | { type: 'set_ttl'; chatId: number; ttlSeconds: number };
+  | { type: 'set_ttl'; chatId: number; ttlSeconds: number }
+  | { type: 'set_screenshot_policy'; chatId: number; allowScreenshots: boolean }
+  | { type: 'notify_screenshot_taken'; chatId: number }
+  | { type: 'set_wire_debug'; enabled: boolean };
 
 export type WorkerOut =
   | { type: 'wasm_ready'; ms: number }
@@ -46,5 +50,7 @@ export type WorkerOut =
   | { type: 'secret_ack'; randomId: string; chatId: number; date: number; messagesSinceRekey: number }
   | { type: 'secret_new'; chatId: number; randomId: string; text: string; date: number; ttl: number; ciphertextHex: string }
   | { type: 'secret_ttl'; chatId: number; ttlSeconds: number }
+  | { type: 'secret_screenshot_policy'; chatId: number; allowScreenshots: boolean }
+  | { type: 'secret_screenshot_taken'; chatId: number }
   | { type: 'wire'; event: WireEvent }
   | { type: 'error'; message: string };

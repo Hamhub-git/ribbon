@@ -20,12 +20,15 @@
   - 首次访问弹出非阻塞式底部告知条（「仅保留必要」一键可达，无暗黑模式诱导），内置实时本机存储审计（`document.cookie` / `localStorage` / `IndexedDB`）；
   - 可选本地性能诊断（`FCP` / `INP` / `Canvas 绘制耗时`）默认关闭，开启后仅留存内存、绝不上报；
   - 数据最小化开关：无痕隐私模式（RAM-Only 不落盘）、隐藏 1v1 列表预览、关闭页面自动清空 1v1 缓存、上传图片强制经 Canvas 重编码剥离 EXIF/GPS、默认 1v1 阅后即焚 TTL、本机历史自动保留期限（默认 30 天）、一键导出个人数据 JSON（不含密钥）与一键彻底抹除全部本地数据；
-  - 支持 `?page=privacy` 与服务端无 JS 可读 `/privacy` 路由。
+  - **纯匿名登录与注册（零实名）**：仅通过本地生成的 152-bit 随机熵 + SHA-256 校验位 Crockford Base32 恢复密钥（`RB-XXXX-…`）创建与登录账号，不收集手机号、邮箱或任何实名信息；支持随机昵称、密钥复制/下载备份、一次性会话（`sessionStorage`）与双模式退出（仅退出 / 退出并清除本机记录）；
+  - **独立设置页**：支持头像上传（离屏 Canvas `256×256` 居中裁剪并剥离 EXIF/GPS）与 8 种渐变底色、匿名昵称/Handle/简介（0/120 计数）、恢复密钥显隐与备份、聊天设置（实时预览、日间/暗夜主题、字号 `13/14.5/16px`、气泡圆角 `12/18/22px`、动态渐变壁纸开关、Enter/Ctrl+Enter 发送、双击气泡点赞、紧凑间距）；
+  - **截屏保护（「是否允许对方截图」）**：默认关闭（保护开启），支持全局默认与 1v1 单聊 E2EE 控制消息同步（`decryptedMessageActionSetScreenshot` / `decryptedMessageActionScreenshotTaken`）。**Tauri 2 桌面端**调用操作系统级窗口防截屏（`WDA_EXCLUDEFROMCAPTURE` / `NSWindowSharingNone`）；**Web 浏览器**受限于沙盒无法彻底拦截外部系统截屏或实体设备翻拍，提供禁右键/拖拽、打印隐藏、截屏快捷键闪隐告警、失焦遮罩与仅本机绘制的微水印；
+  - 支持 `?page=privacy` 与服务端无 JS 可读 `/privacy` 路由（登录前亦可访问）。
 - **自研 MTProto 2.0 + TL 二进制协议栈（纯 Rust）**
   - `mtproto-tl`：兼容 Telegram TL 规范的二进制序列化（小端序、IEEE CRC32 32-bit 构造器 ID、4 字节对齐 `bytes`/`string`、`Vector`）。
   - `mtproto-core`：PQ 质因数分解 + **2048-bit MODP Group 14 (RFC 3526)** DH 握手、SHA-256 `msg_key` / `aes_key` / `aes_iv` KDF v2、**AES-256-IGE** 加密、单调 64-bit `msg_id` / `seq_no`、Abridged / Intermediate 帧协议。
   - 全部加密与网络 I/O 隔离在独立 **Web Worker** 中（无后端时自动回退至 Worker 内嵌的同一份 Rust 环回中继，开箱即刻运行真实加解密）。
-  - 内置 **MTProto 2.0 协议监视器**，实时查看 `OUT/IN` TL 报文、构造器 ID、`seq_no`、密文 Hex 与启动耗时。
+  - **制作者专属 MTProto 2.0 协议监视器**：普通用户端默认完全移除且在构建期由 `esbuild` 死代码剔除（0 字节下发）；仅在构建时注入 `RIBBON_CREATOR_KEY_HASH` 后，制作者可通过 `Ctrl+Shift+Alt+M` 或连续点击设置页底部版本号 7 次并输入口令解锁查看。
 - **云端加密 vs. 仅 1v1 私密聊天默认 E2EE**
   - **频道 / 群组 / 广场帖子**：外层 MTProto 2.0 传输加密 + 服务端 **AES-256-IGE + HMAC-SHA256** 云端静态加密（WAL 持久化），支持多端同步。
   - **1v1 私密聊天（默认端到端加密）**：独立内层 2048-bit DH 密钥交换 + 双层 AES-256-IGE 加密，服务端严格盲中继密文、明文绝不落云端；支持 **12×12 (288-bit) 视觉指纹核对**、**PFS 前向保密密钥轮换**（每 100 条自动或手动触发）与 **阅后即焚（TTL）**。
@@ -82,7 +85,20 @@ npm run test:rust
 cargo tauri dev
 ```
 
-> **双标签页真实 E2EE 验证**：启动 `npm run dev:server` 后打开两个浏览器标签页访问 `http://127.0.0.1:8787`，在协议监视器切换至 `Live WebSocket`，即可通过盲中继服务端完成两台客户端之间的实时 1v1 E2EE 通信。
+> **启用制作者专属协议监视器**（默认公开构建中已完全剔除，0 字节）：
+> ```bash
+> # 生成口令的 SHA-256 哈希（切勿将明文口令提交至仓库）
+> node web/gen-creator-hash.mjs "你的高强度口令"
+>
+> # 本地构建（PowerShell）
+> $env:RIBBON_CREATOR_KEY_HASH="<64位十六进制哈希>"; npm run build:web
+>
+> # GitHub Pages：在仓库 Settings -> Secrets and variables -> Actions 中新增
+> # 名为 RIBBON_CREATOR_KEY_HASH 的 Secret 即可；自建服务端也可设置同名环境变量启用 POST /api/creator/verify。
+> ```
+> 解锁方式：在页面按 `Ctrl+Shift+Alt+M`，或在「设置」页底部连续点击版本号 7 次后输入口令（解锁状态仅存于内存，可随时点击「锁定并隐藏」）。
+>
+> **双标签页真实 E2EE 验证**：启动 `npm run dev:server` 后打开两个浏览器标签页访问 `http://127.0.0.1:8787`，在制作者协议监视器切换至 `Live WebSocket`，即可通过盲中继服务端完成两台客户端之间的实时 1v1 E2EE 通信。
 
 ---
 

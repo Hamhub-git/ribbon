@@ -103,6 +103,15 @@ enum MtCmd {
         ttl_seconds: i32,
         now_ms: u64,
     },
+    SetScreenshotPolicy {
+        chat_id: i64,
+        allow_screenshots: bool,
+        now_ms: u64,
+    },
+    NotifyScreenshotTaken {
+        chat_id: i64,
+        now_ms: u64,
+    },
     OnFrame { frame_b64: String, now_ms: u64 },
     LoopbackHandle { frame_b64: String, now_ms: u64 },
 }
@@ -289,6 +298,7 @@ fn handle_cmd(st: &mut EngineState, cmd: MtCmd) -> MtReply {
                         rekey_count: sc.rekey_count,
                         messages_since_rekey: sc.messages_since_rekey,
                         ttl_seconds: sc.ttl_seconds,
+                        allow_screenshots: sc.allow_screenshots,
                     });
                 } else {
                     let (f, w) = c
@@ -326,6 +336,26 @@ fn handle_cmd(st: &mut EngineState, cmd: MtCmd) -> MtReply {
                 let c = st.client.as_mut().ok_or("not initialized")?;
                 let (f, w) = c
                     .set_secret_ttl(chat_id, ttl_seconds, now_ms)
+                    .map_err(|e| e.to_string())?;
+                rep.frames_b64.push(b64_encode(&f));
+                rep.events.push(ClientEvent::Wire(w));
+            }
+            MtCmd::SetScreenshotPolicy {
+                chat_id,
+                allow_screenshots,
+                now_ms,
+            } => {
+                let c = st.client.as_mut().ok_or("not initialized")?;
+                let (f, w) = c
+                    .set_screenshot_policy(chat_id, allow_screenshots, now_ms)
+                    .map_err(|e| e.to_string())?;
+                rep.frames_b64.push(b64_encode(&f));
+                rep.events.push(ClientEvent::Wire(w));
+            }
+            MtCmd::NotifyScreenshotTaken { chat_id, now_ms } => {
+                let c = st.client.as_mut().ok_or("not initialized")?;
+                let (f, w) = c
+                    .notify_screenshot_taken(chat_id, now_ms)
                     .map_err(|e| e.to_string())?;
                 rep.frames_b64.push(b64_encode(&f));
                 rep.events.push(ClientEvent::Wire(w));

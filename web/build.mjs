@@ -12,8 +12,19 @@ const wasmTarget = path.join(root, 'target', 'wasm32-unknown-unknown', 'release'
 const physSrc = path.join(wasmTarget, 'physics_wasm.wasm');
 const mtSrc = path.join(wasmTarget, 'engine_wasm.wasm');
 
-fs.rmSync(distDir, { recursive: true, force: true });
-fs.mkdirSync(distDir, { recursive: true });
+function emptyDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      emptyDir(full);
+      fs.rmdirSync(full);
+    } else {
+      fs.unlinkSync(full);
+    }
+  }
+}
+emptyDir(distDir);
 
 ensureIcons(root);
 
@@ -35,6 +46,24 @@ for (const [src, name] of [
 
 const physHash = shortHash(path.join(distDir, 'physics_wasm.wasm'));
 const mtHash = shortHash(path.join(distDir, 'engine_wasm.wasm'));
+
+const rawCreatorHash = (process.env.RIBBON_CREATOR_KEY_HASH ?? '').trim().toLowerCase();
+const creatorEnabled = /^[0-9a-f]{64}$/.test(rawCreatorHash);
+
+const stripCreatorPlugin = {
+  name: 'ribbon-strip-creator-inspector',
+  setup(build) {
+    if (creatorEnabled) return;
+    build.onResolve({ filter: /^\.\/inspector$/ }, () => ({
+      path: 'inspector-stripped',
+      namespace: 'ribbon-stripped',
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'ribbon-stripped' }, () => ({
+      contents: 'export default 0;',
+      loader: 'js',
+    }));
+  },
+};
 
 // 1. Build standalone self-contained Worker bundle (no extra chunk waterfall)
 await esbuild.build({
@@ -63,11 +92,15 @@ const mainResult = await esbuild.build({
   format: 'esm',
   target: ['es2022'],
   treeShaking: true,
+  charset: 'utf8',
   legalComments: 'none',
+  plugins: [stripCreatorPlugin],
   define: {
     __RB_PHYS_V__: JSON.stringify(physHash),
     __RB_MT_V__: JSON.stringify(mtHash),
     __RB_WORKER_V__: JSON.stringify(workerHash),
+    __RB_CREATOR_ENABLED__: JSON.stringify(creatorEnabled),
+    __RB_CREATOR_KEY_HASH__: JSON.stringify(creatorEnabled ? rawCreatorHash : ''),
   },
 });
 const mainHash = shortHash(path.join(distDir, 'main.js'));
@@ -126,3 +159,4 @@ for (const f of files) {
   console.log(`  ${f.padEnd(24)} ${(buf.length / 1024).toFixed(1).padStart(6)} KB  (gzip ${(gz.length / 1024).toFixed(1).padStart(5)} KB)${tag}`);
 }
 console.log(`  ${'CRITICAL FIRST PAINT'.padEnd(24)}          (gzip ${(criticalGz / 1024).toFixed(1).padStart(5)} KB)`);
+console.log(`  Creator inspector: ${creatorEnabled ? 'ENABLED (SHA-256 hash-gated)' : 'STRIPPED (public build, 0 bytes)'}`);

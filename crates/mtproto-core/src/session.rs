@@ -66,6 +66,7 @@ pub enum ClientEvent {
         rekey_count: u32,
         messages_since_rekey: u32,
         ttl_seconds: i32,
+        allow_screenshots: bool,
     },
     SecretMessageAck {
         random_id: String,
@@ -84,6 +85,13 @@ pub enum ClientEvent {
     SecretTtlChanged {
         chat_id: i64,
         ttl_seconds: i32,
+    },
+    SecretScreenshotPolicy {
+        chat_id: i64,
+        allow_screenshots: bool,
+    },
+    SecretScreenshotTaken {
+        chat_id: i64,
     },
     Wire(WireEvent),
 }
@@ -335,6 +343,51 @@ impl ClientSession {
         self.pack_tl(&obj, now_ms)
     }
 
+    pub fn set_screenshot_policy(
+        &mut self,
+        chat_id: i64,
+        allow_screenshots: bool,
+        now_ms: u64,
+    ) -> Result<(Vec<u8>, WireEvent), ProtoError> {
+        let (fp, encrypted_data) = {
+            let sc = self
+                .secret_chats
+                .get_mut(&chat_id)
+                .ok_or(ProtoError::UnknownSecretChat(chat_id))?;
+            sc.allow_screenshots = allow_screenshots;
+            let inner = TlObject::DecryptedActionSetScreenshot { allow_screenshots };
+            sc.encrypt_object(&inner)?
+        };
+        let obj = TlObject::SecretSendEncrypted {
+            chat_id,
+            random_id: random_i64()?,
+            key_fingerprint: fp,
+            encrypted_data,
+        };
+        self.pack_tl(&obj, now_ms)
+    }
+
+    pub fn notify_screenshot_taken(
+        &mut self,
+        chat_id: i64,
+        now_ms: u64,
+    ) -> Result<(Vec<u8>, WireEvent), ProtoError> {
+        let (fp, encrypted_data) = {
+            let sc = self
+                .secret_chats
+                .get_mut(&chat_id)
+                .ok_or(ProtoError::UnknownSecretChat(chat_id))?;
+            sc.encrypt_object(&TlObject::DecryptedActionScreenshotTaken)?
+        };
+        let obj = TlObject::SecretSendEncrypted {
+            chat_id,
+            random_id: random_i64()?,
+            key_fingerprint: fp,
+            encrypted_data,
+        };
+        self.pack_tl(&obj, now_ms)
+    }
+
     /// Processes an incoming framed MTProto 2.0 packet. Returns `(outbound_frames, events)`.
     pub fn on_frame(
         &mut self,
@@ -521,6 +574,7 @@ impl ClientSession {
                     rekey_count: 0,
                     messages_since_rekey: 0,
                     ttl_seconds: 0,
+                    allow_screenshots: false,
                 });
             }
             TlObject::SecretAcceptEncryption {
@@ -540,6 +594,7 @@ impl ClientSession {
                     rekey_count: sc.rekey_count,
                     messages_since_rekey: sc.messages_since_rekey,
                     ttl_seconds: sc.ttl_seconds,
+                    allow_screenshots: sc.allow_screenshots,
                 });
             }
             TlObject::SecretMessageAck {
@@ -623,6 +678,7 @@ impl ClientSession {
                                 rekey_count: sc.rekey_count,
                                 messages_since_rekey: 0,
                                 ttl_seconds: sc.ttl_seconds,
+                                allow_screenshots: sc.allow_screenshots,
                             };
                             (old_fp, enc, ev)
                         };
@@ -651,6 +707,7 @@ impl ClientSession {
                             rekey_count: sc.rekey_count,
                             messages_since_rekey: 0,
                             ttl_seconds: sc.ttl_seconds,
+                            allow_screenshots: sc.allow_screenshots,
                         });
                     }
                     TlObject::DecryptedActionSetTtl { ttl_seconds } => {
@@ -660,6 +717,17 @@ impl ClientSession {
                             chat_id,
                             ttl_seconds,
                         });
+                    }
+                    TlObject::DecryptedActionSetScreenshot { allow_screenshots } => {
+                        let sc = self.secret_chats.get_mut(&chat_id).unwrap();
+                        sc.allow_screenshots = allow_screenshots;
+                        events.push(ClientEvent::SecretScreenshotPolicy {
+                            chat_id,
+                            allow_screenshots,
+                        });
+                    }
+                    TlObject::DecryptedActionScreenshotTaken => {
+                        events.push(ClientEvent::SecretScreenshotTaken { chat_id });
                     }
                     _ => {}
                 }
@@ -1021,6 +1089,10 @@ impl LoopbackRelay {
                             TlObject::DecryptedActionSetTtl { ttl_seconds } => {
                                 peer.ttl_seconds = ttl_seconds;
                             }
+                            TlObject::DecryptedActionSetScreenshot { allow_screenshots } => {
+                                peer.allow_screenshots = allow_screenshots;
+                            }
+                            TlObject::DecryptedActionScreenshotTaken => {}
                             TlObject::DecryptedMessage { text, ttl, .. } => {
                                 peer.ttl_seconds = ttl;
                                 let idx = self.reply_cursor.entry(chat_id).or_insert(0);
@@ -1158,5 +1230,14 @@ mod tests {
         let _ = pump(&mut client, &mut relay, rf, t + 800);
         assert_ne!(client.secret_chats[&2001].fingerprint, old_fp);
         assert_eq!(client.secret_chats[&2001].rekey_count, 1);
+
+        // Screenshot policy & notification
+        assert!(!client.secret_chats[&2001].allow_screenshots);
+        let (pf, _) = client.set_screenshot_policy(2001, true, t + 850).unwrap();
+        let _ = pump(&mut client, &mut relay, pf, t + 850);
+        assert!(client.secret_chats[&2001].allow_screenshots);
+        assert!(relay.peer_secrets[&2001].allow_screenshots);
+        let (nf, _) = client.notify_screenshot_taken(2001, t + 860).unwrap();
+        let _ = pump(&mut client, &mut relay, nf, t + 860);
     }
 }

@@ -76,3 +76,14 @@ export function syncTgHeader(mode: ThemeMode): void {
     // ignore
   }
 }
+
+/** Toggles OS-level window capture blocking (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone) in Tauri 2. */
+export async function setNativeContentProtected(protectedFlag: boolean): Promise<boolean> {
+  if (!isTauri()) return false;
+  try {
+    await invokeTauri<void>('set_content_protected', { protected: protectedFlag });
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -90,6 +90,10 @@ pub mod id {
         tl_crc32("decryptedMessageActionAcceptKey exchange_id:long g_b:bytes key_fingerprint:long = DecryptedMessage");
     pub const DECRYPTED_ACTION_SET_TTL: u32 =
         tl_crc32("decryptedMessageActionSetTTL ttl_seconds:int = DecryptedMessage");
+    pub const DECRYPTED_ACTION_SET_SCREENSHOT: u32 =
+        tl_crc32("decryptedMessageActionSetScreenshot allow_screenshots:Bool = DecryptedMessage");
+    pub const DECRYPTED_ACTION_SCREENSHOT_TAKEN: u32 =
+        tl_crc32("decryptedMessageActionScreenshotTaken = DecryptedMessage");
 
     pub fn name(constructor: u32) -> &'static str {
         match constructor {
@@ -122,6 +126,8 @@ pub mod id {
             DECRYPTED_ACTION_REQUEST_KEY => "decryptedMessageActionRequestKey",
             DECRYPTED_ACTION_ACCEPT_KEY => "decryptedMessageActionAcceptKey",
             DECRYPTED_ACTION_SET_TTL => "decryptedMessageActionSetTTL",
+            DECRYPTED_ACTION_SET_SCREENSHOT => "decryptedMessageActionSetScreenshot",
+            DECRYPTED_ACTION_SCREENSHOT_TAKEN => "decryptedMessageActionScreenshotTaken",
             _ => "unknown",
         }
     }
@@ -499,6 +505,10 @@ pub enum TlObject {
     DecryptedActionSetTtl {
         ttl_seconds: i32,
     },
+    DecryptedActionSetScreenshot {
+        allow_screenshots: bool,
+    },
+    DecryptedActionScreenshotTaken,
 }
 
 impl TlObject {
@@ -529,6 +539,8 @@ impl TlObject {
             Self::DecryptedActionRequestKey { .. } => id::DECRYPTED_ACTION_REQUEST_KEY,
             Self::DecryptedActionAcceptKey { .. } => id::DECRYPTED_ACTION_ACCEPT_KEY,
             Self::DecryptedActionSetTtl { .. } => id::DECRYPTED_ACTION_SET_TTL,
+            Self::DecryptedActionSetScreenshot { .. } => id::DECRYPTED_ACTION_SET_SCREENSHOT,
+            Self::DecryptedActionScreenshotTaken => id::DECRYPTED_ACTION_SCREENSHOT_TAKEN,
         }
     }
 
@@ -764,6 +776,10 @@ impl TlObject {
                 w.write_i64(*key_fingerprint);
             }
             Self::DecryptedActionSetTtl { ttl_seconds } => w.write_i32(*ttl_seconds),
+            Self::DecryptedActionSetScreenshot { allow_screenshots } => {
+                w.write_bool(*allow_screenshots)
+            }
+            Self::DecryptedActionScreenshotTaken => {}
         }
         w.into_bytes()
     }
@@ -909,6 +925,10 @@ impl TlObject {
             id::DECRYPTED_ACTION_SET_TTL => Ok(Self::DecryptedActionSetTtl {
                 ttl_seconds: r.read_i32()?,
             }),
+            id::DECRYPTED_ACTION_SET_SCREENSHOT => Ok(Self::DecryptedActionSetScreenshot {
+                allow_screenshots: r.read_bool()?,
+            }),
+            id::DECRYPTED_ACTION_SCREENSHOT_TAKEN => Ok(Self::DecryptedActionScreenshotTaken),
             other => Err(TlError::UnknownConstructor(other)),
         }
     }
@@ -972,5 +992,16 @@ mod tests {
             .encode(),
         };
         assert_eq!(TlObject::decode(&inner.encode()).unwrap(), inner);
+
+        let ss_allow = TlObject::DecryptedActionSetScreenshot {
+            allow_screenshots: true,
+        };
+        let ss_block = TlObject::DecryptedActionSetScreenshot {
+            allow_screenshots: false,
+        };
+        let ss_taken = TlObject::DecryptedActionScreenshotTaken;
+        assert_eq!(TlObject::decode(&ss_allow.encode()).unwrap(), ss_allow);
+        assert_eq!(TlObject::decode(&ss_block.encode()).unwrap(), ss_block);
+        assert_eq!(TlObject::decode(&ss_taken.encode()).unwrap(), ss_taken);
     }
 }

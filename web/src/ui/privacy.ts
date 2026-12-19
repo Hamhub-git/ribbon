@@ -14,7 +14,7 @@ import {
   type RetentionDays,
   type SecretTtlOption,
 } from '../store/privacy';
-import { clear, el, icon, ICONS } from './dom';
+import { clear, el, icon, ICONS, makeSwitch, settingRow } from './dom';
 
 export type PrivacyTab = 'policy' | 'cookies' | 'data';
 
@@ -104,14 +104,16 @@ export function openPrivacyModal(
         el(
           'tbody',
           null,
-          el('tr', null, el('td', null, el('strong', { style: { color: 'var(--e2ee)' } }, '零收集项')), el('td', null, '手机号、实名证件、通讯录、精准 GPS、IMEI/IDFA、广告 ID、第三方 Cookie、跨站行为画像、1v1 私密聊天明文。')),
-          el('tr', null, el('td', null, el('strong', null, '仅存本机')), el('td', null, '主题偏好、隐私同意记录（仅存 YYYY-MM-DD 日期）、数据最小化开关、1v1 E2EE 聊天记录与内存 DH 密钥、你上传并已自动剥离 EXIF/GPS 的图片（开启无痕模式后均不落盘）。')),
+          el('tr', null, el('td', null, el('strong', { style: { color: 'var(--e2ee)' } }, '零收集项')), el('td', null, '手机号、电子邮箱、真实姓名与实名证件、通讯录、精准 GPS、IMEI/IDFA、广告 ID、第三方 Cookie、跨站行为画像、匿名恢复密钥、1v1 私密聊天明文。')),
+          el('tr', null, el('td', null, el('strong', null, '仅存本机')), el('td', null, '主题偏好、匿名会话标识（仅含不透明 accountId，不含密钥）、聊天外观与截屏保护设置、隐私同意记录（仅存 YYYY-MM-DD 日期）、数据最小化开关、匿名恢复密钥与个人资料（一次性会话或无痕模式下不落盘）、1v1 E2EE 聊天记录与内存 DH 密钥、你上传并已自动剥离 EXIF/GPS 的头像与图片。')),
           el('tr', null, el('td', null, el('strong', null, '云端中继（可选）')), el('td', null, '仅当你主动连接自建 ribbon-server 时，公开频道/群组消息与帖子文本经 MTProto 2.0 传输加密后以 AES-256-IGE + HMAC-SHA256 静态加密存入服务端 WAL；服务端不记录客户端 IP 或 User-Agent 访问日志。'))
         )
       ),
-      el('h4', null, '2. 云端加密 vs. 1v1 默认端到端加密（E2EE）'),
+      el('h4', null, '2. 匿名身份认证与截屏保护'),
       el('ul', null,
-        el('li', null, el('strong', null, '1v1 私密聊天（默认 E2EE）'), '：采用独立 MODP-2048 DH 密钥交换 + 双层 AES-256-IGE 加密，支持 12×12 (288-bit) 视觉指纹核对、PFS 每 100 条自动/手动密钥轮换与阅后即焚（TTL）。中继服务端严格盲中继密文，明文永不落云端。'),
+        el('li', null, el('strong', null, '纯匿名注册与登录'), '：Ribbon 仅支持匿名恢复密钥登录（152-bit 本地随机熵 + SHA-256 校验位，格式 RB-XXXX-…），不收集任何实名、手机或邮箱信息。恢复密钥永不上传服务器，若丢失将无法找回；勾选「一次性会话」后关闭浏览器即自动退出。'),
+        el('li', null, el('strong', null, '1v1 私密聊天默认 E2EE 与截屏保护'), '：采用独立 MODP-2048 DH 密钥交换 + 双层 AES-256-IGE 加密，支持 12×12 (288-bit) 视觉指纹核对、PFS 每 100 条自动/手动密钥轮换、阅后即焚（TTL）与 E2EE 截屏策略同步。默认关闭「允许对方截图」。'),
+        el('li', null, el('strong', null, '截屏保护平台说明'), '：Rust + Tauri 2 桌面端调用操作系统级窗口防截屏（Windows WDA_EXCLUDEFROMCAPTURE / macOS NSWindowSharingNone）；Web 浏览器受限于沙盒，无法彻底拦截外部系统截屏或实体设备翻拍，仅能尽力提供禁右键/拖拽、打印隐藏、截屏快捷键闪隐告警、失焦遮罩与仅本机绘制的微水印。'),
         el('li', null, el('strong', null, '公开频道与群组（云端加密）'), '：与 Telegram 一致，采用传输层 MTProto 2.0 + 服务端静态加密，以支持多端即时同步。'),
         el('li', null, el('strong', null, '安全边界说明'), '：mtproto-core 为依据 MTProto 2.0 公开规范编写的洁净室自研 Rust 实现，连接自有服务端（非 Telegram 官方生产服务器），尚未经过第三方独立密码学审计；用于真实生产敏感通信前应配合 WSS/TLS 与独立审计。')
       ),
@@ -120,7 +122,7 @@ export function openPrivacyModal(
       el('h4', null, '4. 外部平台分享（X / Telegram）'),
       el('p', null, '页面不嵌入任何 X 或 Telegram 第三方追踪脚本、像素或 iframe，且全站启用 Referrer-Policy: no-referrer。仅当你主动点击「发到 X / Telegram」时，才通过新标签页（noopener, noreferrer）打开官方分享链接；若在 Telegram Mini App 中打开，仅读取基础显示名、用户名与主题色，不读取 ID 或头像链接。'),
       el('h4', null, '5. 数据保留、导出与彻底删除'),
-      el('p', null, '默认自动清理超过 30 天的本机历史消息（可在「数据最小化与导出」调整为 7/30/90 天或不自动清理）。你可随时一键导出全部本机个人数据 JSON（不含任何密码学私钥），或彻底抹除 IndexedDB、localStorage、CacheStorage 与 Service Worker。'),
+      el('p', null, '默认自动清理超过 30 天的本机历史消息（可在「数据最小化与导出」调整为 7/30/90 天或不自动清理）。你可随时一键导出全部本机个人数据 JSON（严格排除匿名恢复密钥及任何密码学私钥），或彻底抹除 IndexedDB、localStorage、sessionStorage、CacheStorage 与 Service Worker。'),
       el('h4', null, '6. 社区合规与联系'),
       el('p', null, 'Ribbon 定位为严格 SFW 的穿搭、妆教、Cosplay 与日常友好交流社区，禁止违法违规内容及未授权曝光他人隐私。如需反馈隐私或安全问题，请访问 ',
         el('a', { href: 'https://github.com/Hamhub-git/ribbon/security', target: '_blank', rel: 'noopener noreferrer', style: { color: 'var(--accent)' } }, 'GitHub Security'),
@@ -158,7 +160,7 @@ export function openPrivacyModal(
         el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' } },
           el('div', null,
             el('strong', null, '可选 · 本地性能诊断（默认关闭）'),
-            el('div', { style: { fontSize: '12px', color: 'var(--text-2)' } }, '注册浏览器 PerformanceObserver 记录 INP 交互延迟与 Canvas 绘制耗时，仅存内存供「协议监视器」查看，绝不上传。')
+            el('div', { style: { fontSize: '12px', color: 'var(--text-2)' } }, '注册浏览器 PerformanceObserver 记录 INP 交互延迟与 Canvas 绘制耗时，仅留存本地内存供制作者诊断或统计，绝不上传。')
           ),
           perfSwitch
         ),
@@ -348,40 +350,6 @@ export function openPrivacyModal(
 
   renderTab();
   host.showModal([header, tabBar, content]);
-}
-
-function settingRow(title: string, desc: string, control: Node): HTMLElement {
-  return el(
-    'div',
-    { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px' } },
-    el('div', { style: { minWidth: '0' } },
-      el('div', { style: { fontWeight: '600', fontSize: '13.5px' } }, title),
-      el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginTop: '2px' } }, desc)
-    ),
-    control
-  );
-}
-
-function makeSwitch(initial: boolean, label: string, onChange: (val: boolean) => void): HTMLButtonElement {
-  let checked = initial;
-  const btn = el(
-    'button',
-    {
-      className: 'rb-switch',
-      role: 'switch',
-      'aria-checked': checked ? 'true' : 'false',
-      'aria-label': label,
-      'data-on': checked ? '1' : '0',
-      onClick: () => {
-        checked = !checked;
-        btn.setAttribute('aria-checked', checked ? 'true' : 'false');
-        btn.dataset.on = checked ? '1' : '0';
-        onChange(checked);
-      },
-    },
-    el('span', { className: 'rb-switch-thumb' })
-  );
-  return btn;
 }
 
 function miniStat(label: string, value: string): HTMLElement {

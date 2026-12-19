@@ -48,3 +48,5 @@ decryptedMessage random_id:long ttl:int text:string = DecryptedMessage;
 decryptedMessageActionRequestKey exchange_id:long g_a:bytes = DecryptedMessage;
 decryptedMessageActionAcceptKey exchange_id:long g_b:bytes key_fingerprint:long = DecryptedMessage;
 decryptedMessageActionSetTTL ttl_seconds:int = DecryptedMessage;
+decryptedMessageActionSetScreenshot allow_screenshots:Bool = DecryptedMessage;
+decryptedMessageActionScreenshotTaken = DecryptedMessage;

@@ -4,10 +4,17 @@ import type { PhysicsBridge } from '../wasm/physics';
 import { wrapTextLines } from './artwork';
 import { drawParticles, WallpaperRenderer } from './wallpaper';
 
-const FONT_MSG = '400 14.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
+const FONT_FAMILY_MSG = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
 const FONT_SENDER = '600 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
 const FONT_META = '500 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
 const FONT_SYS = '500 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+
+export interface ChatRenderSettings {
+  fontSize: number;
+  bubbleRadius: number;
+  compactSpacing: boolean;
+  watermarkText: string | null;
+}
 
 interface MeasuredMsg {
   lines: string[];
@@ -49,6 +56,10 @@ export class ChatCanvas {
   private lastTapIdx = -1;
   private lastTapAt = 0;
   private lastAway = false;
+  private fontSize = 14.5;
+  private bubbleRadius = 18;
+  private compactSpacing = false;
+  private watermarkText: string | null = null;
 
   constructor(canvas: HTMLCanvasElement, cb: ChatCanvasCallbacks) {
     this.canvas = canvas;
@@ -60,6 +71,29 @@ export class ChatCanvas {
   attach(bridge: PhysicsBridge): void {
     this.bridge = bridge;
     this.syncLayout(true, true, false);
+  }
+
+  applySettings(s: ChatRenderSettings): void {
+    const layoutChanged = this.fontSize !== s.fontSize || this.compactSpacing !== s.compactSpacing;
+    const visualChanged = this.bubbleRadius !== s.bubbleRadius || this.watermarkText !== s.watermarkText;
+    this.fontSize = s.fontSize;
+    this.bubbleRadius = s.bubbleRadius;
+    this.compactSpacing = s.compactSpacing;
+    this.watermarkText = s.watermarkText;
+    if (layoutChanged) {
+      this.measureCache.clear();
+      this.syncLayout(false, true, false);
+    } else if (visualChanged) {
+      this.cb.onWake();
+    }
+  }
+
+  private msgFont(): string {
+    return `400 ${this.fontSize}px ${FONT_FAMILY_MSG}`;
+  }
+
+  private lineHeight(): number {
+    return this.fontSize * (this.compactSpacing ? 1.32 : 1.41);
   }
 
   setMessages(messages: ChatMessage[], kind: DialogKind, animateNew: boolean, stickBottom: boolean, immediate = false): void {
@@ -105,7 +139,7 @@ export class ChatCanvas {
       const hasDate = day !== prevDay;
       prevDay = day;
 
-      const key = `${m.id}:${Math.round(maxBubble)}:${Math.round(this.width)}:${m.text.length}:${m.liked ? 1 : 0}:${m.ttl ?? 0}:${m.date}:${m.isOut ? 1 : 0}:${m.isSystem ? 1 : 0}:${this.kind}:${hasDate ? 1 : 0}:${prev?.sender ?? ''}:${prev?.isOut ? 1 : 0}:${prev ? m.date - prev.date < 300 : 0}`;
+      const key = `${m.id}:${this.fontSize}:${this.compactSpacing ? 1 : 0}:${Math.round(maxBubble)}:${Math.round(this.width)}:${m.text.length}:${m.liked ? 1 : 0}:${m.ttl ?? 0}:${m.date}:${m.isOut ? 1 : 0}:${m.isSystem ? 1 : 0}:${this.kind}:${hasDate ? 1 : 0}:${prev?.sender ?? ''}:${prev?.isOut ? 1 : 0}:${prev ? m.date - prev.date < 300 : 0}`;
       const cached = this.measureCache.get(key);
       if (cached) {
         this.measured.push(cached);
@@ -145,7 +179,7 @@ export class ChatCanvas {
         m.date - prev.date < 300;
       const showSender = !m.isOut && this.kind !== 'secret' && !grouped;
 
-      ctx.font = FONT_MSG;
+      ctx.font = this.msgFont();
       const innerMax = maxBubble - 26;
       const lines = wrapTextLines(ctx, m.text, innerMax, 28);
       let maxLineW = 0;
@@ -161,10 +195,10 @@ export class ChatCanvas {
       const metaW = (m.isOut ? 56 : 40) + (this.kind === 'secret' ? 12 : 0) + (m.ttl ? 28 : 0);
       const bw = Math.max(Math.min(maxBubble, Math.ceil(Math.max(maxLineW, metaW) + 26)), metaW + 30);
       const bh =
-        16 +
+        (this.compactSpacing ? 10 : 16) +
         (showSender ? 18 : 0) +
-        lines.length * 20.5 +
-        14 +
+        lines.length * this.lineHeight() +
+        (this.compactSpacing ? 11 : 14) +
         (m.liked ? 18 : 0);
 
       const entry: MeasuredMsg = { lines, showSender, dayLabel: day, clock, clockW, bw, bh, grouped };
@@ -252,6 +286,9 @@ export class ChatCanvas {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     this.wallpaper.draw(ctx, this.width, this.height, this.bridge, palette);
+    if (this.watermarkText) {
+      this.drawWatermark(ctx, palette);
+    }
     if (!this.bridge) return;
 
     const scrollY = this.bridge.e.chat_scroll_y();
@@ -325,7 +362,7 @@ export class ChatCanvas {
       }
 
       // Telegram-style asymmetric rounded bubble corners
-      const rBig = 18;
+      const rBig = this.bubbleRadius;
       const rTail = 5;
       const radii: [number, number, number, number] = m.isOut
         ? [rBig, mm.grouped ? 8 : rBig, rTail, rBig]
@@ -358,7 +395,7 @@ export class ChatCanvas {
         ctx.stroke();
       }
 
-      let ty = 9;
+      let ty = this.compactSpacing ? 6 : 9;
       if (mm.showSender) {
         ctx.font = FONT_SENDER;
         ctx.fillStyle = palette.accent;
@@ -368,12 +405,13 @@ export class ChatCanvas {
         ty += 18;
       }
 
-      ctx.font = FONT_MSG;
+      ctx.font = this.msgFont();
       ctx.fillStyle = m.isOut ? palette.bubbleOutText : palette.bubbleInText;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
+      const lh = this.lineHeight();
       for (let li = 0; li < mm.lines.length; li++) {
-        ctx.fillText(mm.lines[li], 13, ty + li * 20.5);
+        ctx.fillText(mm.lines[li], 13, ty + li * lh);
       }
 
       // Reaction pill
@@ -424,6 +462,28 @@ export class ChatCanvas {
     }
 
     drawParticles(ctx, this.bridge.particles(), palette.particles);
+  }
+
+  private drawWatermark(ctx: CanvasRenderingContext2D, palette: Palette): void {
+    const label = this.watermarkText;
+    if (!label) return;
+    ctx.save();
+    ctx.translate(this.width * 0.5, this.height * 0.5);
+    ctx.rotate(-0.42);
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillStyle = palette.mode === 'dark' ? 'rgba(255,255,255,0.045)' : 'rgba(28,22,32,0.038)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const stepX = 190;
+    const stepY = 110;
+    const span = Math.max(this.width, this.height) * 0.9;
+    for (let y = -span; y <= span; y += stepY) {
+      const shift = Math.round(y / stepY) % 2 === 0 ? 0 : stepX * 0.5;
+      for (let x = -span; x <= span; x += stepX) {
+        ctx.fillText(label, x + shift, y);
+      }
+    }
+    ctx.restore();
   }
 }
 

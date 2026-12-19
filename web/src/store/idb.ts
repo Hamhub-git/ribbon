@@ -1,4 +1,6 @@
 import type { ChatMessage, Post, UserProfile } from './fsm';
+import type { AnonAccount } from './session';
+import { SESSION_KEY } from './session';
 import { POLICY_VERSION } from './privacy';
 
 const DB_NAME = 'ribbon_local_v1';
@@ -26,6 +28,8 @@ const KEY_PURPOSES: Record<string, string> = {
   rb_theme: '日间 / 暗夜主题偏好（防首屏闪烁）',
   rb_consent_v1: 'Cookie / 本地性能统计同意状态（仅含日期）',
   rb_privacy_v1: '数据最小化设置（无痕/保留期/默认 TTL）',
+  rb_session_v1: '匿名会话标识（仅含不透明 accountId，不含密钥）',
+  rb_settings_v1: '聊天外观与截屏保护偏好设置',
 };
 
 class LocalDb {
@@ -97,6 +101,38 @@ class LocalDb {
 
   async saveProfile(p: UserProfile): Promise<void> {
     await this.tx('kv', 'readwrite', (s) => s.put(p, 'profile'));
+  }
+
+  async getAccount(accountId: string): Promise<AnonAccount | undefined> {
+    return await this.tx<AnonAccount>('kv', 'readonly', (s) => s.get(`account:${accountId}`));
+  }
+
+  async saveAccount(account: AnonAccount): Promise<void> {
+    await this.tx('kv', 'readwrite', (s) => s.put(account, `account:${account.accountId}`));
+  }
+
+  async deleteAccount(accountId: string): Promise<void> {
+    await this.tx('kv', 'readwrite', (s) => s.delete(`account:${accountId}`));
+  }
+
+  /** Clears the signed-out account record, profile, posts, messages, and outbox while keeping theme/consent. */
+  async clearAccountData(accountId: string): Promise<void> {
+    try {
+      const db = await this.open();
+      await new Promise<void>((resolve, reject) => {
+        const t = db.transaction(['kv', 'posts', 'messages', 'outbox'], 'readwrite');
+        const kv = t.objectStore('kv');
+        kv.delete(`account:${accountId}`);
+        kv.delete('profile');
+        t.objectStore('posts').clear();
+        t.objectStore('messages').clear();
+        t.objectStore('outbox').clear();
+        t.oncomplete = () => resolve();
+        t.onerror = () => reject(t.error);
+      });
+    } catch {
+      // ignore
+    }
   }
 
   async enqueueOutbox(item: OutboxItem): Promise<void> {
@@ -212,13 +248,22 @@ class LocalDb {
     const filteredMsgs = msgs
       .filter((m) => includeSecret || m.peerId <= 0)
       .map(({ ciphertextHex: _omit, ...rest }) => rest);
+    const safeProfile: UserProfile = {
+      accountId: profile.accountId,
+      displayName: profile.displayName,
+      handle: profile.handle,
+      bio: profile.bio,
+      inviteCode: profile.inviteCode,
+      avatarColor: profile.avatarColor,
+      avatarDataUrl: profile.avatarDataUrl,
+    };
     return JSON.stringify(
       {
         schema: 'ribbon-data-export-v1',
         policyVersion: POLICY_VERSION,
         exportedDate: new Date().toISOString().slice(0, 10),
-        note: '仅包含本机用户数据；不含 MTProto auth_key、1v1 DH 私钥或任何密码学密钥。',
-        profile,
+        note: '仅包含本机用户数据；不含匿名恢复密钥、MTProto auth_key、1v1 DH 私钥或任何密码学密钥。',
+        profile: safeProfile,
         posts,
         messages: filteredMsgs,
       },
@@ -247,6 +292,7 @@ class LocalDb {
         if (k && k.startsWith('rb_')) keys.push(k);
       }
       keys.forEach((k) => localStorage.removeItem(k));
+      sessionStorage.removeItem(SESSION_KEY);
     } catch {
       // ignore
     }

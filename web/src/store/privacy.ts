@@ -8,7 +8,7 @@
 
 export const CONSENT_KEY = 'rb_consent_v1';
 export const PRIVACY_KEY = 'rb_privacy_v1';
-export const POLICY_VERSION = '1.0';
+export const POLICY_VERSION = '1.1';
 export const POLICY_DATE = '2026-12-19';
 
 export interface ConsentState {

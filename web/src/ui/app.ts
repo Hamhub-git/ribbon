@@ -4,6 +4,11 @@ import { renderIdenticon } from '../render/identicon';
 import { drawPostArtwork } from '../render/artwork';
 import type { ShareFormat } from '../render/shareCard';
 import {
+  clearSessionAccountId,
+  saveSessionAccountId,
+  type AnonAccount,
+} from '../store/session';
+import {
   formatClock,
   totalUnread,
   type AppState,
@@ -12,16 +17,20 @@ import {
   type NavTab,
   type Post,
   type Store,
+  type UserProfile,
 } from '../store/fsm';
 import { localDb } from '../store/idb';
 import { coarseToday, saveConsent } from '../store/privacy';
-import { seedMessages, TAGS } from '../store/seed';
-import { applyTheme, ART_PALETTES, getPalette } from '../theme';
+import { seedDialogs, seedMessages, seedPosts, TAGS } from '../store/seed';
+import { saveSettings, type AppSettings } from '../store/settings';
+import { applyTheme, ART_PALETTES, getPalette, type ThemeMode } from '../theme';
 import type { PhysicsBridge } from '../wasm/physics';
-import type { WireEvent, WorkerIn } from '../worker/protocol';
-import { clear, el, icon, ICONS, randomIdStr } from './dom';
+import type { WorkerIn } from '../worker/protocol';
+import { clear, el, icon, ICONS, makeSwitch, randomIdStr, settingRow } from './dom';
+import type { CreatorInspector } from './inspector';
 import type { PrivacyTab } from './privacy';
-import { haptic, invokeTauri, isTauri, runtimeLabel, syncTgHeader } from './tma';
+import type { SettingsView } from './settings';
+import { haptic, setNativeContentProtected, syncTgHeader } from './tma';
 
 let shareModPromise: Promise<typeof import('../render/shareCard')> | null = null;
 function loadShareCard() {
@@ -67,7 +76,14 @@ export class RibbonApp {
   private composerInput!: HTMLTextAreaElement;
   private emojiRow!: HTMLElement;
   private jumpBtn!: HTMLButtonElement;
+  private privacyVeil!: HTMLElement;
   private profileView!: HTMLElement;
+  private settingsView!: HTMLElement;
+  private settingsCtrl: SettingsView | null = null;
+  private settingsLoading = false;
+  private authOverlay!: HTMLElement;
+  private authMounted = false;
+  private authLoading = false;
 
   private feedWrap!: HTMLElement;
   private feedCanvas!: FeedCanvas;
@@ -77,12 +93,8 @@ export class RibbonApp {
   private backdrop!: HTMLElement;
   private modalBox!: HTMLElement;
   private modalOpen = false;
-  private drawerWrap!: HTMLElement;
-  private wireList!: HTMLElement;
-  private inspectorStats!: HTMLElement;
-  private inspectorFsm!: HTMLElement;
-  private btnLoopback!: HTMLButtonElement;
-  private btnWs!: HTMLButtonElement;
+  private creatorBtn: HTMLButtonElement | null = null;
+  private inspector: CreatorInspector | null = null;
   private consentBar!: HTMLElement;
   private toastEl!: HTMLElement;
   private toastTimer = 0;
@@ -90,10 +102,11 @@ export class RibbonApp {
   private lastRenderedTab: NavTab | null = null;
   private lastRenderedPeer = 0;
   private lastWallpaperKey = '';
-  private lastWireHead: WireEvent | null = null;
   private paintSampleSum = 0;
   private paintSampleCnt = 0;
   private initializedSecrets = new Set<number>();
+  private lastScreenshotAt = 0;
+  private screenshotFlashTimer = 0;
 
   constructor(root: HTMLElement, store: Store, sendWorker: (msg: WorkerIn) => void) {
     this.root = root;
@@ -103,7 +116,10 @@ export class RibbonApp {
     this.buildShell();
     this.bindResize();
     this.store.subscribe((st, changed) => this.onStateChange(st, changed));
-    this.onStateChange(this.store.get(), new Set(['tab', 'theme', 'dialogs', 'posts', 'activePeerId', 'conn', 'consent']));
+    this.onStateChange(
+      this.store.get(),
+      new Set(['tab', 'theme', 'dialogs', 'posts', 'activePeerId', 'conn', 'consent', 'settings', 'authChecked', 'account'])
+    );
 
     // Periodic TTL self-destruct sweep & countdown refresh
     window.setInterval(() => this.sweepExpiredMessages(), 1000);
@@ -132,6 +148,7 @@ export class RibbonApp {
   }
 
   advanceWallpaper(): void {
+    if (!this.store.get().settings.animatedWallpaper) return;
     this.bridge?.e.wallpaper_advance();
     this.wake();
   }
@@ -146,7 +163,7 @@ export class RibbonApp {
       const fps = Math.round((this.frameCount * 1000) / (now - this.fpsT0));
       this.frameCount = 0;
       this.fpsT0 = now;
-      if (this.store.get().consent.localPerf && this.store.get().inspectorOpen) {
+      if (this.store.get().consent.localPerf && this.store.get().creatorUnlocked && this.store.get().inspectorOpen) {
         const avgPaint = this.paintSampleCnt > 0 ? +(this.paintSampleSum / this.paintSampleCnt).toFixed(2) : this.store.get().metrics.paintMs;
         this.paintSampleSum = 0;
         this.paintSampleCnt = 0;
@@ -258,7 +275,8 @@ export class RibbonApp {
       mkNav('discover', '发现', ICONS.compass),
       mkNav('chats', '消息', ICONS.chat, this.unreadBadge),
       composeBtn,
-      mkNav('profile', '我的', ICONS.user)
+      mkNav('profile', '我的', ICONS.user),
+      mkNav('settings', '设置', ICONS.settings)
     );
 
     this.themeBtn = el('button', {
@@ -279,18 +297,30 @@ export class RibbonApp {
       icon(ICONS.shield, 18)
     );
 
-    const protoBtn = el(
-      'button',
-      {
-        className: 'rb-icon-btn rb-rail-extra press',
-        title: 'MTProto 2.0 协议监视器',
-        'aria-label': '打开协议监视器',
-        onClick: () => this.store.patch({ inspectorOpen: !this.store.get().inspectorOpen }),
-      },
-      icon(ICONS.activity, 19)
-    );
+    const railChildren: Array<Node | null> = [
+      brand,
+      nav,
+      el('div', { className: 'rb-rail-spacer' }),
+      privacyBtn,
+      this.themeBtn,
+    ];
+    if (__RB_CREATOR_ENABLED__) {
+      this.creatorBtn = el(
+        'button',
+        {
+          className: 'rb-icon-btn rb-rail-extra press',
+          hidden: true,
+          title: '打开制作者监视器',
+          'aria-label': '打开制作者监视器',
+          style: { color: 'var(--accent)' },
+          onClick: () => void this.promptCreatorUnlock(),
+        },
+        icon(ICONS.activity, 19)
+      );
+      railChildren.push(this.creatorBtn);
+    }
 
-    const rail = el('aside', { className: 'rb-rail' }, brand, nav, el('div', { className: 'rb-rail-spacer' }), privacyBtn, this.themeBtn, protoBtn);
+    const rail = el('aside', { className: 'rb-rail' }, ...railChildren);
 
     // 2. Chat sidebar
     const search = el('input', {
@@ -363,7 +393,9 @@ export class RibbonApp {
 
     const cCanvas = el('canvas', { className: 'rb-canvas', 'aria-label': '聊天消息画布' });
     this.chatCanvas = new ChatCanvas(cCanvas, {
-      onToggleReaction: (m, x, y) => this.toggleReaction(m, x, y),
+      onToggleReaction: (m, x, y) => {
+        if (this.store.get().settings.doubleTapReact) this.toggleReaction(m, x, y);
+      },
       onScrollAway: (away) => {
         this.jumpBtn.dataset.show = away ? '1' : '0';
       },
@@ -380,7 +412,35 @@ export class RibbonApp {
       },
       icon(ICONS.down, 20)
     );
-    this.chatWrap = el('div', { className: 'rb-canvas-wrap', hidden: true }, cCanvas, this.jumpBtn);
+    this.privacyVeil = el(
+      'div',
+      {
+        className: 'rb-privacy-veil',
+        hidden: true,
+        'data-show': '0',
+        onClick: () => this.setPrivacyVeilVisible(false),
+      },
+      el('div', { style: { width: '52px', height: '52px', borderRadius: '16px', background: 'var(--e2ee-soft)', color: 'var(--e2ee)', display: 'flex', alignItems: 'center', justifyContent: 'center' } }, icon(ICONS.lock, 24, 2.2)),
+      el('strong', { style: { fontSize: '15px' } }, '已暂停显示，点击返回继续'),
+      el('span', { style: { fontSize: '12.5px', color: 'var(--text-2)' } }, '1v1 私密聊天防窥屏遮罩保护中')
+    );
+    this.chatWrap = el(
+      'div',
+      {
+        className: 'rb-canvas-wrap',
+        hidden: true,
+        style: { transition: 'opacity 100ms ease' },
+        onContextmenu: (e: MouseEvent) => {
+          if (this.isChatProtected()) e.preventDefault();
+        },
+        onDragstart: (e: DragEvent) => {
+          if (this.isChatProtected()) e.preventDefault();
+        },
+      },
+      cCanvas,
+      this.jumpBtn,
+      this.privacyVeil
+    );
 
     // Chat composer
     this.emojiRow = el('div', {
@@ -410,7 +470,9 @@ export class RibbonApp {
       placeholder: '输入消息…（Enter 发送，Shift+Enter 换行）',
       onInput: () => this.autoSizeComposer(),
       onKeydown: (e: KeyboardEvent) => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        const enterToSend = this.store.get().settings.enterToSend;
+        if (enterToSend ? !e.shiftKey : e.ctrlKey || e.metaKey) {
           e.preventDefault();
           this.handleSendMessage();
         }
@@ -458,8 +520,17 @@ export class RibbonApp {
     );
 
     this.profileView = el('div', { className: 'rb-scroll-view', hidden: true });
+    this.settingsView = el('div', { className: 'rb-scroll-view', hidden: true });
     this.mobileTags = el('div', { className: 'rb-mobile-tags', 'aria-label': '分类标签' });
-    this.stage = el('div', { style: { flex: '1', minHeight: '0', display: 'flex', flexDirection: 'column', position: 'relative' } }, this.feedWrap, this.chatWrap, this.composerWrap, this.profileView);
+    this.stage = el(
+      'div',
+      { style: { flex: '1', minHeight: '0', display: 'flex', flexDirection: 'column', position: 'relative' } },
+      this.feedWrap,
+      this.chatWrap,
+      this.composerWrap,
+      this.profileView,
+      this.settingsView
+    );
     this.main = el('main', { className: 'rb-main' }, this.topbar, this.mobileTags, this.stage);
 
     // 4. Spring modal backdrop
@@ -477,68 +548,8 @@ export class RibbonApp {
       this.modalBox
     );
 
-    // 5. MTProto 2.0 Inspector Drawer (action buttons mounted once so clicks are never dropped on updates)
-    this.inspectorStats = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' } });
-    this.inspectorFsm = el('div', { style: { fontFamily: 'var(--mono)', fontSize: '11px', color: 'var(--text-2)', background: 'var(--surface-2)', padding: '8px 10px', borderRadius: '10px', userSelect: 'text', lineHeight: '1.55' } });
-    this.btnLoopback = el('button', {
-      className: 'rb-chip press',
-      onClick: () => {
-        if (this.store.get().transport !== 'loopback') {
-          this.sendWorker({ type: 'switch_transport', mode: 'loopback' });
-        } else {
-          this.showToast('当前已处于本地 Wasm 环回模式');
-        }
-      },
-    }, '本地 Wasm 环回');
-    this.btnWs = el('button', {
-      className: 'rb-chip press',
-      onClick: () => {
-        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        this.sendWorker({ type: 'switch_transport', mode: 'websocket', wsUrl: `${proto}//${location.host}/mtproto` });
-      },
-    }, 'Live WebSocket');
-    const btnPing = el('button', {
-      className: 'rb-chip press',
-      onClick: () => this.sendWorker({ type: 'ping', pingId: Date.now() & 0x7fff_ffff }),
-    }, '发送 Ping');
-
-    const inspectorMeta = el(
-      'div',
-      { style: { padding: '12px 14px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '10px' } },
-      this.inspectorStats,
-      this.inspectorFsm,
-      el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, this.btnLoopback, this.btnWs, btnPing)
-    );
-    this.wireList = el('div', { className: 'rb-wire-list' });
-    const drawer = el(
-      'aside',
-      { className: 'rb-drawer', 'aria-label': 'MTProto 2.0 协议监视器', style: { zIndex: '2' } },
-      el(
-        'div',
-        { className: 'rb-topbar', style: { justifyContent: 'space-between' } },
-        el('strong', { style: { fontSize: '15px' } }, 'MTProto 2.0 协议监视器'),
-        el(
-          'button',
-          {
-            className: 'rb-icon-btn press',
-            'aria-label': '关闭监视器',
-            onClick: () => this.store.patch({ inspectorOpen: false }),
-          },
-          icon(ICONS.close, 19)
-        )
-      ),
-      inspectorMeta,
-      this.wireList
-    );
-    this.drawerWrap = el(
-      'div',
-      { className: 'rb-drawer-wrap', 'data-open': '0' },
-      el('div', {
-        className: 'rb-drawer-scrim',
-        onClick: () => this.store.patch({ inspectorOpen: false }),
-      }),
-      drawer
-    );
+    // 5. Anonymous Auth Overlay (lazy-loaded only when unauthenticated)
+    this.authOverlay = el('div', { className: 'rb-auth-overlay', hidden: true, 'data-show': '0' });
 
     this.consentBar = el(
       'div',
@@ -574,12 +585,47 @@ export class RibbonApp {
 
     this.toastEl = el('div', { className: 'rb-toast fade', role: 'status', 'aria-live': 'polite' });
 
-    this.root.append(rail, this.sidebar, this.main, this.backdrop, this.drawerWrap, this.consentBar, this.toastEl);
+    this.root.append(rail, this.sidebar, this.main, this.authOverlay, this.backdrop, this.consentBar, this.toastEl);
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (this.modalOpen) this.closeModal();
         else if (this.store.get().inspectorOpen) this.store.patch({ inspectorOpen: false });
+        return;
+      }
+      if (__RB_CREATOR_ENABLED__ && e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        void this.promptCreatorUnlock();
+        return;
+      }
+      if (this.isChatProtected()) {
+        const k = e.key.toLowerCase();
+        const isPrint = (e.ctrlKey || e.metaKey) && k === 'p';
+        const isMacShot = e.metaKey && e.shiftKey && (k === '3' || k === '4' || k === '5');
+        if (e.key === 'PrintScreen' || isPrint || isMacShot) {
+          e.preventDefault();
+          this.handleScreenshotAttempt();
+        }
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'PrintScreen' && this.isChatProtected()) {
+        this.handleScreenshotAttempt();
+      }
+    });
+    window.addEventListener('blur', () => {
+      if (this.isChatProtected() && this.store.get().settings.blurOnUnfocus) {
+        this.setPrivacyVeilVisible(true);
+      }
+    });
+    window.addEventListener('focus', () => {
+      this.setPrivacyVeilVisible(false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.isChatProtected() && this.store.get().settings.blurOnUnfocus) {
+        this.setPrivacyVeilVisible(true);
+      } else if (!document.hidden) {
+        this.setPrivacyVeilVisible(false);
       }
     });
   }
@@ -676,12 +722,14 @@ export class RibbonApp {
       this.chatWrap.hidden = st.tab !== 'chats';
       this.composerWrap.hidden = st.tab !== 'chats';
       this.profileView.hidden = st.tab !== 'profile';
+      this.settingsView.hidden = st.tab !== 'settings';
       this.syncNavIndicator(this.lastRenderedTab === null);
       this.lastRenderedTab = st.tab;
       this.measureCanvases();
       requestAnimationFrame(() => this.measureCanvases());
       if (st.tab === 'chats') this.ensureSecretForActive();
       if (st.tab === 'profile') this.renderProfileView();
+      if (st.tab === 'settings') void this.ensureSettingsView();
     }
 
     if (changed.has('dialogs')) {
@@ -694,7 +742,7 @@ export class RibbonApp {
       this.renderDialogs();
     }
 
-    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport') || changed.has('privacy')) {
+    if (changed.has('tab') || changed.has('theme') || changed.has('activeTag') || changed.has('activePeerId') || changed.has('conn') || changed.has('secrets') || changed.has('transport') || changed.has('privacy') || changed.has('settings')) {
       this.renderTopbar();
       this.syncWallpaperPalette();
     }
@@ -710,28 +758,51 @@ export class RibbonApp {
       if (st.tab === 'chats') this.ensureSecretForActive();
     }
 
-    if (changed.has('inspectorOpen')) {
-      this.drawerWrap.dataset.open = st.inspectorOpen ? '1' : '0';
-      if (st.inspectorOpen) this.renderInspector(true);
-    } else if (st.inspectorOpen && (changed.has('wire') || changed.has('conn') || changed.has('metrics') || changed.has('authKeyId') || changed.has('consent'))) {
-      this.renderInspector(changed.has('wire'));
+    if (changed.has('settings') || changed.has('activePeerId') || changed.has('secrets') || changed.has('tab') || changed.has('profile')) {
+      this.syncChatSettings();
     }
 
-    if (changed.has('consent')) {
-      const show = st.consent.updatedAt === null;
+    if (changed.has('authChecked') || changed.has('account')) {
+      this.syncAuthOverlay();
+    }
+
+    if (__RB_CREATOR_ENABLED__) {
+      if (changed.has('creatorUnlocked') && this.creatorBtn) {
+        this.creatorBtn.hidden = !st.creatorUnlocked;
+      }
+      if (this.inspector && st.creatorUnlocked) {
+        if (changed.has('inspectorOpen')) {
+          this.inspector.setOpen(st.inspectorOpen);
+          if (st.inspectorOpen) this.inspector.render(st, true);
+        } else if (st.inspectorOpen && (changed.has('wire') || changed.has('conn') || changed.has('metrics') || changed.has('authKeyId') || changed.has('consent'))) {
+          this.inspector.render(st, changed.has('wire'));
+        }
+      }
+    }
+
+    if (changed.has('consent') || changed.has('account')) {
+      const show = st.consent.updatedAt === null && st.account !== null && !this.modalOpen;
+      this.root.dataset.consent = show ? '1' : '0';
       if (show) {
         this.consentBar.hidden = false;
         requestAnimationFrame(() => { this.consentBar.dataset.show = '1'; });
       } else {
         this.consentBar.dataset.show = '0';
         window.setTimeout(() => {
-          if (this.store.get().consent.updatedAt !== null) this.consentBar.hidden = true;
+          const cur = this.store.get();
+          if (cur.consent.updatedAt !== null || cur.account === null || this.modalOpen) {
+            this.consentBar.hidden = true;
+          }
         }, 260);
       }
     }
 
-    if (st.tab === 'profile' && (changed.has('profile') || changed.has('metrics') || changed.has('posts') || changed.has('messages') || changed.has('privacy') || changed.has('consent'))) {
+    if (st.tab === 'profile' && (changed.has('profile') || changed.has('posts') || changed.has('messages') || changed.has('privacy') || changed.has('consent') || changed.has('settings') || changed.has('account'))) {
       this.renderProfileView();
+    }
+
+    if (st.tab === 'settings' && (changed.has('settings') || changed.has('theme') || changed.has('profile') || changed.has('account'))) {
+      this.settingsCtrl?.mount(this.settingsView);
     }
 
     if (changed.has('toast') && st.toast) {
@@ -856,9 +927,10 @@ export class RibbonApp {
         dlg.avatarChar
       );
 
+      const allowSs = meta ? meta.allowScreenshots : st.settings.allowScreenshots;
       const subText = isE2ee
         ? meta
-          ? `1v1 端到端加密 · 指纹 ${meta.fingerprintHex.slice(0, 8).toUpperCase()}${meta.ttlSeconds ? ` · ⏱${meta.ttlSeconds}s` : ''}`
+          ? `1v1 端到端加密 · 指纹 ${meta.fingerprintHex.slice(0, 8).toUpperCase()}${meta.ttlSeconds ? ` · ⏱${meta.ttlSeconds}s` : ''}${!allowSs ? ' · 防截屏' : ''}`
           : '1v1 私密聊天 · 正在协商 2048-bit DH 密钥…'
         : dlg.membersText;
 
@@ -907,17 +979,22 @@ export class RibbonApp {
         );
       }
 
-      const wireBtn = el(
-        'button',
-        {
-          className: 'rb-icon-btn press',
-          title: '查看实时 MTProto 2.0 加密帧',
-          onClick: () => this.store.patch({ inspectorOpen: !st.inspectorOpen }),
-        },
-        icon(ICONS.activity, 18)
-      );
+      this.topbar.append(back, av, info, secBtn);
+      return;
+    }
 
-      this.topbar.append(back, av, info, secBtn, wireBtn);
+    if (st.tab === 'settings') {
+      this.topbar.append(
+        el('span', { className: 'rb-wordmark' }, '设置'),
+        el('div', { style: { flex: '1' } }),
+        this.buildProtoPill(st),
+        el(
+          'button',
+          { className: 'rb-btn-soft press', onClick: () => this.toggleTheme() },
+          icon(st.theme === 'dark' ? ICONS.sun : ICONS.moon, 15),
+          st.theme === 'dark' ? '日间' : '暗夜'
+        )
+      );
       return;
     }
 
@@ -935,23 +1012,20 @@ export class RibbonApp {
     );
   }
 
-  private buildProtoPill(st: AppState): HTMLButtonElement {
+  private buildProtoPill(st: AppState): HTMLSpanElement {
     const base =
       st.conn === 'ready'
-        ? st.transport === 'websocket'
-          ? 'MTProto 2.0 · WS'
-          : 'MTProto 2.0'
+        ? '已加密'
         : st.conn === 'handshaking'
-        ? 'DH 握手中…'
-        : '启动中…';
+        ? '握手中…'
+        : '连接中…';
     const label = st.privacy.ephemeralMode ? `${base} · 无痕` : base;
     const dotColor = st.conn === 'ready' ? '#22c55e' : '#f59e0b';
     return el(
-      'button',
+      'span',
       {
-        className: 'rb-proto-pill press',
-        title: '点击查看实时 MTProto 2.0 + TL 报文',
-        onClick: () => this.store.patch({ inspectorOpen: !st.inspectorOpen }),
+        className: 'rb-proto-pill',
+        title: 'MTProto 2.0 加密传输',
       },
       el('span', { className: 'rb-proto-dot', style: { background: dotColor } }),
       label
@@ -1074,8 +1148,10 @@ export class RibbonApp {
     });
 
     // Advance Telegram-style animated gradient wallpaper smoothly on every sent message!
-    this.bridge?.e.wallpaper_advance();
-    this.wake();
+    if (st.settings.animatedWallpaper) {
+      this.bridge?.e.wallpaper_advance();
+      this.wake();
+    }
 
     // Local-First persistence + optimistic outbox queue (skipped in RAM-only ephemeral mode)
     if (!st.privacy.ephemeralMode) {
@@ -1168,6 +1244,7 @@ export class RibbonApp {
     content.forEach((n) => this.modalBox.appendChild(n));
     this.modalOpen = true;
     this.consentBar.dataset.show = '0';
+    this.root.dataset.consent = '0';
     this.backdrop.hidden = false;
     this.backdrop.dataset.open = '1';
     if (this.bridge && !this.reducedMotion) {
@@ -1186,9 +1263,11 @@ export class RibbonApp {
 
   private closeModal(): void {
     this.modalOpen = false;
-    if (this.store.get().consent.updatedAt === null) {
+    const cur = this.store.get();
+    if (cur.consent.updatedAt === null && cur.account !== null) {
       this.consentBar.hidden = false;
       this.consentBar.dataset.show = '1';
+      this.root.dataset.consent = '1';
     }
     this.backdrop.dataset.open = '0';
     if (this.bridge && !this.reducedMotion) {
@@ -1236,7 +1315,15 @@ export class RibbonApp {
       el(
         'div',
         { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
-        el('div', { className: 'rb-avatar', style: { width: '36px', height: '36px', flex: '0 0 36px', background: post.avatarColor || 'var(--accent)', fontSize: '13px' } }, post.author.slice(0, 1)),
+        (() => {
+          const curP = this.store.get().profile;
+          const isMine = post.handle === curP.handle && Boolean(curP.avatarDataUrl);
+          return el(
+            'div',
+            { className: 'rb-avatar', style: { width: '36px', height: '36px', flex: '0 0 36px', background: post.avatarColor || 'var(--accent)', fontSize: '13px', overflow: 'hidden' } },
+            isMine ? el('img', { className: 'rb-avatar-img', src: curP.avatarDataUrl, alt: post.author }) : post.author.slice(0, 1)
+          );
+        })(),
         el(
           'div',
           null,
@@ -1490,7 +1577,7 @@ export class RibbonApp {
         id: `local-${rid}`,
         author: st.profile.displayName,
         handle: st.profile.handle,
-        avatarColor: 'linear-gradient(135deg,#e84c88,#9333ea)',
+        avatarColor: st.profile.avatarColor || 'linear-gradient(135deg,#e84c88,#9333ea)',
         title,
         caption: capIn.value.trim() || '欢迎交流穿搭灵感与配色建议 🎀',
         tag: tagSel.value,
@@ -1623,6 +1710,24 @@ export class RibbonApp {
             el('div', { style: { fontSize: '12px', fontWeight: '600', color: 'var(--text-2)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '5px' } }, icon(ICONS.timer, 14), '阅后即焚定时（TTL）'),
             ttlRow
           ),
+          el(
+            'div',
+            { className: 'rb-card', style: { padding: '10px 12px', background: 'var(--surface-2)' } },
+            settingRow(
+              '允许对方截图',
+              '通过内层 E2EE 控制消息同步本对话的截屏策略。',
+              makeSwitch(meta ? meta.allowScreenshots : st.settings.allowScreenshots, '允许对方截图', (allow) => {
+                this.sendWorker({ type: 'set_screenshot_policy', chatId: dlg.id, allowScreenshots: allow });
+                if (meta) {
+                  this.store.patch({
+                    secrets: { ...this.store.get().secrets, [dlg.id]: { ...meta, allowScreenshots: allow } },
+                  });
+                }
+                this.appendSystemMessage(dlg.id, allow ? '你已允许本对话截图' : '你已开启本对话防截屏保护');
+                this.showToast(allow ? '已允许本对话截图' : '已开启本对话防截屏保护');
+              })
+            )
+          ),
           lastCt
             ? el(
                 'div',
@@ -1659,33 +1764,29 @@ export class RibbonApp {
 
     const wrap = el('div', { style: { maxWidth: '820px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '16px' } });
 
+    const avBox = el(
+      'div',
+      {
+        className: 'rb-avatar',
+        style: {
+          width: '68px',
+          height: '68px',
+          flex: '0 0 68px',
+          background: p.avatarColor || 'linear-gradient(135deg,#ff6aa2,#9b6bff)',
+          fontSize: '24px',
+          overflow: 'hidden',
+        },
+      },
+      p.avatarDataUrl
+        ? el('img', { className: 'rb-avatar-img', src: p.avatarDataUrl, alt: p.displayName })
+        : p.displayName.slice(0, 1)
+    );
+
     const preview = el('canvas', { style: { width: '100%', aspectRatio: '1200 / 630', borderRadius: '16px', border: '1px solid var(--line)', display: 'block', background: 'var(--surface-2)' } });
     void loadShareCard().then((sc) => sc.renderProfileShareCard(preview, p, url));
 
-    const nameIn = el('input', { className: 'rb-input', value: p.displayName, maxLength: 24 });
-    const handleIn = el('input', { className: 'rb-input', value: p.handle, maxLength: 28 });
-    const bioIn = el('input', { className: 'rb-input', value: p.bio, maxLength: 90 });
-    const codeIn = el('input', { className: 'rb-input', value: p.inviteCode, maxLength: 18 });
-
-    const saveProfile = () => {
-      const next = {
-        displayName: nameIn.value.trim() || p.displayName,
-        handle: handleIn.value.trim() || p.handle,
-        bio: bioIn.value.trim() || p.bio,
-        inviteCode: codeIn.value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || p.inviteCode,
-      };
-      this.store.patch({ profile: next });
-      if (!this.store.get().privacy.ephemeralMode) {
-        void localDb.saveProfile(next);
-        this.showToast('资料已保存并更新本地 IndexedDB');
-      } else {
-        this.showToast('无痕模式：资料仅在本次会话内存中更新');
-      }
-    };
-
     const shareText = `来 Ribbon 丝带社区找 ${p.displayName} 玩吧！邀请码 ${p.inviteCode} · MTProto 2.0 + 1v1 默认 E2EE 🎀`;
 
-    const benchOut = el('span', { style: { fontFamily: 'var(--mono)', fontSize: '12px', color: 'var(--text-2)' } });
     let totalMsgs = 0;
     let e2eeMsgs = 0;
     for (const d of st.dialogs) {
@@ -1693,8 +1794,32 @@ export class RibbonApp {
       totalMsgs += n;
       if (d.kind === 'secret') e2eeMsgs += n;
     }
+    const myPosts = st.posts.filter((item) => item.handle === p.handle).length;
 
     wrap.append(
+      el(
+        'div',
+        { className: 'rb-card', style: { display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' } },
+        avBox,
+        el(
+          'div',
+          { style: { flex: '1', minWidth: '180px' } },
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+            el('strong', { style: { fontSize: '19px' } }, p.displayName),
+            el('span', { style: { fontSize: '12.5px', color: 'var(--text-2)' } }, p.handle)
+          ),
+          el('p', { style: { margin: '4px 0 6px', fontSize: '13px', color: 'var(--text-2)', lineHeight: '1.5' } }, p.bio || '在设置中添加一句简介吧'),
+          st.account
+            ? el('div', { style: { fontSize: '11.5px', color: 'var(--text-3)', fontFamily: 'var(--mono)' } }, `匿名 ID: ${st.account.accountId} · 邀请码: ${p.inviteCode}`)
+            : null
+        ),
+        el(
+          'button',
+          { className: 'rb-btn-soft press', onClick: () => this.switchTab('settings') },
+          icon(ICONS.settings, 15),
+          '编辑资料与设置'
+        )
+      ),
       el(
         'div',
         { className: 'rb-card' },
@@ -1712,30 +1837,22 @@ export class RibbonApp {
       el(
         'div',
         { className: 'rb-card' },
-        el('h3', { style: { margin: '0 0 12px', fontSize: '16px' } }, '个人名片设置'),
-        el(
-          'div',
-          { className: 'rb-grid-2' },
-          el('div', { className: 'rb-field' }, el('label', null, '昵称'), nameIn),
-          el('div', { className: 'rb-field' }, el('label', null, 'X / TG 账号 Handle'), handleIn)
-        ),
-        el('div', { className: 'rb-field' }, el('label', null, '简介'), bioIn),
-        el(
-          'div',
-          { style: { display: 'flex', alignItems: 'flex-end', gap: '10px' } },
-          el('div', { className: 'rb-field', style: { flex: '1', marginBottom: '0' } }, el('label', null, '专属邀请码'), codeIn),
-          el('button', { className: 'rb-btn-primary press', onClick: saveProfile }, '保存并刷新卡片')
-        )
-      ),
-      el(
-        'div',
-        { className: 'rb-card' },
-        el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' } },
-          el('span', { style: { color: 'var(--e2ee)', display: 'inline-flex' } }, icon(ICONS.shield, 18, 2.1)),
-          el('h3', { style: { margin: '0', fontSize: '16px' } }, '隐私与数据最小化（Telegram 级）')
+        el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' } },
+          el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            el('span', { style: { color: 'var(--e2ee)', display: 'inline-flex' } }, icon(ICONS.shield, 18, 2.1)),
+            el('h3', { style: { margin: '0', fontSize: '16px' } }, '隐私与截屏保护')
+          ),
+          el('span', {
+            className: 'rb-chip',
+            style: {
+              cursor: 'default',
+              background: st.settings.allowScreenshots ? 'var(--surface-2)' : 'var(--e2ee-soft)',
+              color: st.settings.allowScreenshots ? 'var(--text-2)' : 'var(--e2ee)',
+            },
+          }, st.settings.allowScreenshots ? '允许截图' : '防截屏保护中')
         ),
         el('p', { style: { margin: '0 0 12px', fontSize: '12.5px', color: 'var(--text-2)' } },
-          `0 追踪 Cookie · 0 第三方埋点 · ${st.privacy.ephemeralMode ? '无痕模式已开启（仅内存）' : `本地保留期：${st.privacy.retentionDays === 0 ? '手动清理' : `${st.privacy.retentionDays} 天`}`} · ${st.consent.localPerf ? '本地性能诊断已开启（仅内存）' : '本地性能诊断已关闭'}`
+          `0 追踪 Cookie · 0 第三方埋点 · ${st.privacy.ephemeralMode ? '无痕模式已开启（仅内存）' : `本地保留期：${st.privacy.retentionDays === 0 ? '手动清理' : `${st.privacy.retentionDays} 天`}`}`
         ),
         el(
           'div',
@@ -1748,33 +1865,14 @@ export class RibbonApp {
       el(
         'div',
         { className: 'rb-card' },
-        el('h3', { style: { margin: '0 0 10px', fontSize: '16px' } }, '原生引擎与响应时间诊断'),
+        el('h3', { style: { margin: '0 0 10px', fontSize: '16px' } }, '本地记录概览'),
         el(
           'div',
           { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '10px', fontSize: '13px' } },
-          this.statTile('运行环境', runtimeLabel()),
-          this.statTile('physics.wasm', `${st.metrics.physicsWasmMs} ms`),
-          this.statTile('mtproto.wasm', st.metrics.mtprotoWasmMs ? `${st.metrics.mtprotoWasmMs} ms` : '后台加载中'),
-          this.statTile('DH 握手', `${st.metrics.handshakeMs} ms`),
-          this.statTile('IndexedDB 恢复', `${st.metrics.idbMs} ms`),
-          this.statTile('FCP / INP', st.consent.localPerf ? `${st.metrics.fcpMs || '—'} / ${st.metrics.inpMs >= 0 ? st.metrics.inpMs : '—'} ms` : '未开启（点击上方）'),
+          this.statTile('我的发布', `${myPosts} 篇`),
           this.statTile('本地 1v1 E2EE 消息', `${e2eeMsgs} 条`),
           this.statTile('云端 / 全部消息', `${totalMsgs - e2eeMsgs} / ${totalMsgs} 条`)
-        ),
-        isTauri()
-          ? el(
-              'div',
-              { style: { marginTop: '12px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
-              el('button', {
-                className: 'rb-btn-soft press',
-                onClick: async () => {
-                  const res = await invokeTauri<string>('native_tl_benchmark', { iterations: 20000 });
-                  benchOut.textContent = res ?? 'unavailable';
-                },
-              }, '运行原生 Rust TL 编解码基准 (20,000 次)'),
-              benchOut
-            )
-          : null
+        )
       )
     );
 
@@ -1790,80 +1888,288 @@ export class RibbonApp {
     );
   }
 
-  private renderInspector(syncWire: boolean): void {
+  // --- Anonymous Auth, Settings & Screenshot Protection ---
+
+  private isChatProtected(): boolean {
     const st = this.store.get();
-    const m = st.metrics;
-    const isWs = st.transport === 'websocket';
-
-    clear(this.inspectorStats);
-    this.inspectorStats.append(
-      this.statTile('physics.wasm', `${m.physicsWasmMs}ms`),
-      this.statTile('mtproto.wasm', m.mtprotoWasmMs ? `${m.mtprotoWasmMs}ms` : '…'),
-      this.statTile('DH 握手', `${m.handshakeMs}ms`),
-      this.statTile('Ping RTT', m.rttMs >= 0 ? `${m.rttMs}ms` : '—'),
-      this.statTile('INP 交互', st.consent.localPerf && m.inpMs >= 0 ? `${m.inpMs}ms` : '—'),
-      this.statTile('Canvas 绘制', st.consent.localPerf && m.paintMs > 0 ? `${m.paintMs}ms` : '—')
-    );
-
-    clear(this.inspectorFsm);
-    this.inspectorFsm.append(
-      `FSM: ${st.conn.toUpperCase()}  |  MODE: ${st.transport.toUpperCase()}`,
-      el('br'),
-      `auth_key_id: ${st.authKeyId || 'pending…'}`,
-      el('br'),
-      `cipher: AES-256-IGE + SHA-256 KDF v2 (MODP-2048)`
-    );
-
-    this.btnLoopback.dataset.active = !isWs ? '1' : '0';
-    this.btnWs.dataset.active = isWs ? '1' : '0';
-
-    if (!syncWire) return;
-    const head = st.wire[0] ?? null;
-    if (head && head === this.lastWireHead) return;
-    // Incremental prepend of only new wire frames (avoids rebuilding all 60 rows per packet)
-    const idx = this.lastWireHead ? st.wire.indexOf(this.lastWireHead) : -1;
-    if (idx > 0 && idx < st.wire.length && this.wireList.childElementCount > 0) {
-      const frag = document.createDocumentFragment();
-      for (let i = 0; i < idx; i++) frag.appendChild(this.makeWireRow(st.wire[i]));
-      this.wireList.prepend(frag);
-      while (this.wireList.childElementCount > 60) this.wireList.lastElementChild?.remove();
-    } else {
-      clear(this.wireList);
-      const frag = document.createDocumentFragment();
-      for (const w of st.wire) frag.appendChild(this.makeWireRow(w));
-      this.wireList.appendChild(frag);
-    }
-    this.lastWireHead = head;
+    if (!st.account || st.tab !== 'chats') return false;
+    const dlg = st.dialogs.find((d) => d.id === st.activePeerId);
+    if (dlg?.kind !== 'secret') return false;
+    const meta = st.secrets[dlg.id];
+    return meta ? !meta.allowScreenshots : !st.settings.allowScreenshots;
   }
 
-  private makeWireRow(w: WireEvent): HTMLElement {
-    const layerBg =
-      w.layer === 'E2EE'
-        ? 'var(--e2ee-soft)'
-        : w.layer === 'CLOUD'
-        ? 'var(--accent-soft)'
-        : 'var(--surface-3)';
-    const layerFg =
-      w.layer === 'E2EE'
-        ? 'var(--e2ee)'
-        : w.layer === 'CLOUD'
-        ? 'var(--accent)'
-        : 'var(--text-2)';
-    return el(
-      'div',
-      { className: 'rb-wire-row' },
-      el(
-        'div',
-        { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' } },
-        el(
-          'span',
-          null,
-          el('span', { className: 'rb-tag-pill', style: { background: layerBg, color: layerFg } }, `${w.dir} ${w.layer}`),
-          el('strong', null, w.name)
-        ),
-        el('span', { style: { color: 'var(--text-3)' } }, `${w.bytes}B · seq ${w.seq_no}`)
-      ),
-      el('div', { style: { color: 'var(--text-3)', wordBreak: 'break-all' } }, `${w.constructor} · ${w.hex_preview}`)
-    );
+  private syncChatSettings(): void {
+    const st = this.store.get();
+    const s = st.settings;
+    const protectedChat = this.isChatProtected();
+    const watermarkText = protectedChat && s.showWatermark ? st.profile.handle : null;
+    this.chatCanvas.applySettings({
+      fontSize: s.fontSize,
+      bubbleRadius: s.bubbleRadius,
+      compactSpacing: s.compactSpacing,
+      watermarkText,
+    });
+    this.composerInput.placeholder = s.enterToSend
+      ? '输入消息…（Enter 发送，Shift+Enter 换行）'
+      : '输入消息…（Ctrl/⌘+Enter 发送，Enter 换行）';
+    document.body.dataset.printBlock = protectedChat || !s.allowScreenshots ? '1' : '0';
+    if (!protectedChat || !s.blurOnUnfocus) {
+      this.setPrivacyVeilVisible(false);
+    }
+  }
+
+  private setPrivacyVeilVisible(show: boolean): void {
+    if (show) {
+      this.privacyVeil.hidden = false;
+      requestAnimationFrame(() => { this.privacyVeil.dataset.show = '1'; });
+    } else if (!this.privacyVeil.hidden) {
+      this.privacyVeil.dataset.show = '0';
+      window.setTimeout(() => {
+        if (this.privacyVeil.dataset.show === '0') this.privacyVeil.hidden = true;
+      }, 170);
+    }
+  }
+
+  private handleScreenshotAttempt(): void {
+    const now = Date.now();
+    if (now - this.lastScreenshotAt < 1200) return;
+    this.lastScreenshotAt = now;
+    this.chatWrap.style.opacity = '0.02';
+    clearTimeout(this.screenshotFlashTimer);
+    this.screenshotFlashTimer = window.setTimeout(() => {
+      this.chatWrap.style.opacity = '1';
+    }, 420);
+    this.showToast('⚠️ 检测到截屏尝试，已通知对方');
+    const st = this.store.get();
+    const dlg = st.dialogs.find((d) => d.id === st.activePeerId);
+    if (dlg?.kind === 'secret') {
+      this.appendSystemMessage(dlg.id, '⚠️ 你尝试了截屏（已发送加密提醒）');
+      this.sendWorker({ type: 'notify_screenshot_taken', chatId: dlg.id });
+    }
+  }
+
+  appendSystemMessage(peerId: number, text: string): void {
+    const st = this.store.get();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sys: ChatMessage = {
+      id: `sys-${randomIdStr()}`,
+      peerId,
+      sender: 'system',
+      isOut: false,
+      isSystem: true,
+      text,
+      date: nowSec,
+      status: 'read',
+    };
+    const prev = st.messages[peerId] ?? [];
+    this.store.patch({ messages: { ...st.messages, [peerId]: [...prev, sys] } });
+  }
+
+  private syncAuthOverlay(): void {
+    const st = this.store.get();
+    const needAuth = st.authChecked && !st.account;
+    if (needAuth) {
+      this.authOverlay.hidden = false;
+      this.authOverlay.dataset.show = '1';
+      if (!this.authMounted && !this.authLoading) {
+        this.authLoading = true;
+        void import('./auth').then((mod) => {
+          this.authLoading = false;
+          const cur = this.store.get();
+          if (!cur.authChecked || cur.account) return;
+          this.authMounted = true;
+          mod.renderAuthView(this.authOverlay, {
+            invitedBy: cur.invitedBy,
+            toast: (t) => this.showToast(t),
+            openPrivacy: () => void this.openPrivacy('policy'),
+            onAuthenticated: (acc, sessionOnly) => this.handleAuthenticated(acc, sessionOnly),
+          });
+        });
+      }
+    } else if (!this.authOverlay.hidden) {
+      this.authOverlay.dataset.show = '0';
+      window.setTimeout(() => {
+        if (this.store.get().account) {
+          this.authOverlay.hidden = true;
+          this.authMounted = false;
+          clear(this.authOverlay);
+        }
+      }, 220);
+    }
+  }
+
+  private handleAuthenticated(account: AnonAccount, sessionOnly: boolean): void {
+    const st = this.store.get();
+    const ephemeral = st.privacy.ephemeralMode;
+    const effectiveSessionOnly = sessionOnly || ephemeral;
+    const profile: UserProfile = {
+      accountId: account.accountId,
+      displayName: account.displayName,
+      handle: account.handle,
+      bio: account.bio,
+      inviteCode: account.inviteCode,
+      avatarColor: account.avatarColor,
+      avatarDataUrl: account.avatarDataUrl,
+    };
+    saveSessionAccountId(account.accountId, effectiveSessionOnly);
+    if (!effectiveSessionOnly) {
+      void localDb.saveAccount(account);
+      void localDb.saveProfile(profile);
+    }
+    this.store.patch({
+      account,
+      authChecked: true,
+      sessionOnly: effectiveSessionOnly,
+      profile,
+    });
+    this.showToast(`欢迎，${account.displayName}（匿名模式已就绪）🎀`);
+    this.measureCanvases();
+  }
+
+  private async handleLogout(clearLocal: boolean): Promise<void> {
+    const st = this.store.get();
+    const acc = st.account;
+    clearSessionAccountId();
+    if (clearLocal && acc) {
+      await localDb.clearAccountData(acc.accountId);
+      this.initializedSecrets.clear();
+      this.store.patch({
+        account: null,
+        authChecked: true,
+        sessionOnly: false,
+        tab: 'discover',
+        mobileChatOpen: false,
+        posts: seedPosts(),
+        dialogs: seedDialogs(),
+        messages: seedMessages(),
+        secrets: {},
+      });
+      this.showToast('已退出登录并清除本机记录');
+      return;
+    }
+    this.store.patch({
+      account: null,
+      authChecked: true,
+      sessionOnly: false,
+      tab: 'discover',
+      mobileChatOpen: false,
+    });
+    this.showToast('已退出当前匿名账号');
+  }
+
+  private handleSaveProfile(next: UserProfile): void {
+    const st = this.store.get();
+    const updatedAcc = st.account
+      ? {
+          ...st.account,
+          displayName: next.displayName,
+          handle: next.handle,
+          bio: next.bio,
+          inviteCode: next.inviteCode,
+          avatarColor: next.avatarColor || st.account.avatarColor,
+          avatarDataUrl: next.avatarDataUrl,
+        }
+      : null;
+    this.store.patch({ profile: next, account: updatedAcc });
+    if (!st.privacy.ephemeralMode && !st.sessionOnly) {
+      void localDb.saveProfile(next);
+      if (updatedAcc) void localDb.saveAccount(updatedAcc);
+      this.showToast('资料已保存');
+    } else {
+      this.showToast('临时/无痕会话：资料仅在本次会话内存中更新');
+    }
+  }
+
+  private handleUpdateSettings(patch: Partial<AppSettings>, toastMsg?: string): void {
+    const st = this.store.get();
+    const next: AppSettings = { ...st.settings, ...patch };
+    saveSettings(next);
+    if (typeof patch.allowScreenshots === 'boolean' && patch.allowScreenshots !== st.settings.allowScreenshots) {
+      const allow = patch.allowScreenshots;
+      void setNativeContentProtected(!allow);
+      const nextSecrets = { ...st.secrets };
+      for (const [idStr, meta] of Object.entries(st.secrets)) {
+        const chatId = Number(idStr);
+        nextSecrets[chatId] = { ...meta, allowScreenshots: allow };
+        this.sendWorker({ type: 'set_screenshot_policy', chatId, allowScreenshots: allow });
+      }
+      this.store.patch({ settings: next, secrets: nextSecrets });
+    } else {
+      this.store.patch({ settings: next });
+    }
+    if (toastMsg) this.showToast(toastMsg);
+  }
+
+  private setTheme(next: ThemeMode): void {
+    if (this.store.get().theme === next) return;
+    haptic('light');
+    applyTheme(next);
+    syncTgHeader(next);
+    this.store.patch({ theme: next });
+  }
+
+  private async ensureSettingsView(): Promise<void> {
+    if (this.settingsCtrl) {
+      this.settingsCtrl.mount(this.settingsView);
+      return;
+    }
+    if (this.settingsLoading) return;
+    this.settingsLoading = true;
+    const mod = await import('./settings');
+    this.settingsLoading = false;
+    this.settingsCtrl = new mod.SettingsView({
+      store: this.store,
+      toast: (t) => this.showToast(t),
+      onSaveProfile: (p) => this.handleSaveProfile(p),
+      onUpdateSettings: (patch, msg) => this.handleUpdateSettings(patch, msg),
+      onSetTheme: (theme) => this.setTheme(theme),
+      onLogout: (clearLocal) => void this.handleLogout(clearLocal),
+      onOpenPrivacy: (tab) => void this.openPrivacy(tab),
+      onVersionSecretTap: () => {
+        if (__RB_CREATOR_ENABLED__) void this.promptCreatorUnlock();
+      },
+    });
+    if (this.store.get().tab === 'settings') {
+      this.settingsCtrl.mount(this.settingsView);
+    }
+  }
+
+  private async promptCreatorUnlock(): Promise<void> {
+    if (!__RB_CREATOR_ENABLED__) return;
+    const st = this.store.get();
+    if (st.creatorUnlocked) {
+      this.store.patch({ inspectorOpen: !st.inspectorOpen });
+      return;
+    }
+    const mod = await import('./inspector');
+    mod.openCreatorUnlockModal({
+      expectedHash: __RB_CREATOR_KEY_HASH__,
+      showModal: (nodes) => this.openModal(nodes),
+      closeModal: () => this.closeModal(),
+      onUnlocked: () => {
+        if (!this.inspector) {
+          this.inspector = new mod.CreatorInspector({
+            store: this.store,
+            sendWorker: this.sendWorker,
+            toast: (t) => this.showToast(t),
+            onLock: () => this.lockCreatorMode(),
+          });
+          this.root.appendChild(this.inspector.root);
+        }
+        this.sendWorker({ type: 'set_wire_debug', enabled: true });
+        this.store.patch({ creatorUnlocked: true, inspectorOpen: true });
+        this.showToast('已解锁制作者协议监视器');
+      },
+    });
+  }
+
+  private lockCreatorMode(): void {
+    if (!__RB_CREATOR_ENABLED__) return;
+    this.sendWorker({ type: 'set_wire_debug', enabled: false });
+    this.store.patch({ creatorUnlocked: false, inspectorOpen: false, wire: [] });
+    this.inspector?.resetWire();
+    this.inspector?.setOpen(false);
+    this.showToast('已锁定并隐藏协议监视器');
   }
 }

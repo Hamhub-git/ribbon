@@ -30,6 +30,7 @@ let ws: WebSocket | null = null;
 let wsUrl = '';
 let handshakeT0 = 0;
 let cloudRecords = 0;
+let wireDebug = false;
 const pingStarts = new Map<number, number>();
 const pendingSecretTimers = new Map<number, number>();
 const secretSendRetries = new Map<string, number>();
@@ -68,7 +69,7 @@ function processEvents(events: Array<Record<string, unknown>>): void {
   for (const ev of events) {
     switch (ev.type) {
       case 'Wire':
-        emit({ type: 'wire', event: ev as unknown as WireEvent });
+        if (wireDebug) emit({ type: 'wire', event: ev as unknown as WireEvent });
         break;
       case 'HandshakeReady':
         emit({ type: 'conn_state', state: 'ready', transport: mode });
@@ -133,6 +134,7 @@ function processEvents(events: Array<Record<string, unknown>>): void {
             rekeyCount: Number(ev.rekey_count),
             messagesSinceRekey: Number(ev.messages_since_rekey),
             ttlSeconds: Number(ev.ttl_seconds),
+            allowScreenshots: Boolean(ev.allow_screenshots),
           },
         });
         break;
@@ -162,6 +164,19 @@ function processEvents(events: Array<Record<string, unknown>>): void {
           type: 'secret_ttl',
           chatId: Number(ev.chat_id),
           ttlSeconds: Number(ev.ttl_seconds),
+        });
+        break;
+      case 'SecretScreenshotPolicy':
+        emit({
+          type: 'secret_screenshot_policy',
+          chatId: Number(ev.chat_id),
+          allowScreenshots: Boolean(ev.allow_screenshots),
+        });
+        break;
+      case 'SecretScreenshotTaken':
+        emit({
+          type: 'secret_screenshot_taken',
+          chatId: Number(ev.chat_id),
         });
         break;
     }
@@ -426,6 +441,33 @@ self.onmessage = (ev: MessageEvent<WorkerIn>) => {
         });
         processEvents(rep.events);
         for (const f of rep.frames_b64) sendFrame(f);
+        break;
+      }
+      case 'set_screenshot_policy': {
+        if (!activeSecrets.has(msg.chatId)) break;
+        const rep = dispatch({
+          cmd: 'SetScreenshotPolicy',
+          chat_id: msg.chatId,
+          allow_screenshots: msg.allowScreenshots,
+          now_ms: Date.now(),
+        });
+        processEvents(rep.events);
+        for (const f of rep.frames_b64) sendFrame(f);
+        break;
+      }
+      case 'notify_screenshot_taken': {
+        if (!activeSecrets.has(msg.chatId)) break;
+        const rep = dispatch({
+          cmd: 'NotifyScreenshotTaken',
+          chat_id: msg.chatId,
+          now_ms: Date.now(),
+        });
+        processEvents(rep.events);
+        for (const f of rep.frames_b64) sendFrame(f);
+        break;
+      }
+      case 'set_wire_debug': {
+        wireDebug = msg.enabled;
         break;
       }
     }

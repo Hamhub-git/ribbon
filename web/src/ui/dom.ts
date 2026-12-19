@@ -101,7 +101,58 @@ export const ICONS = {
   timer: ['M10 2h4', 'm12 14 4-4', 'M12 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z'],
   smile: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z', 'M8 14s1.5 2 4 2 4-2 4-2', 'M9 9h.01', 'M15 9h.01'],
   shield: ['M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z', 'm9 12 2 2 4-4'],
+  settings: [
+    'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z',
+    'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
+  ],
+  eye: ['M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
+  eyeOff: ['M9.9 4.24A9.1 9.1 0 0 1 12 4c7 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19', 'M6.61 6.61A13.5 13.5 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.39-1.61', 'M2 2l20 20'],
+  logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'm16 17 5-5-5-5', 'M21 12H9'],
+  camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z', 'M12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
+  key: ['m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777Zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4'],
+  shuffle: ['M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22', 'm18 2 4 4-4 4', 'M2 6h1.9c1.5 0 2.9.9 3.6 2.2', 'M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8', 'm18 14 4 4-4 4'],
 };
+
+export function makeSwitch(
+  initial: boolean,
+  label: string,
+  onChange: (val: boolean) => void
+): HTMLButtonElement {
+  let checked = initial;
+  const btn = el(
+    'button',
+    {
+      className: 'rb-switch',
+      type: 'button',
+      role: 'switch',
+      'aria-checked': checked ? 'true' : 'false',
+      'aria-label': label,
+      'data-on': checked ? '1' : '0',
+      onClick: () => {
+        checked = !checked;
+        btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+        btn.dataset.on = checked ? '1' : '0';
+        onChange(checked);
+      },
+    },
+    el('span', { className: 'rb-switch-thumb' })
+  );
+  return btn;
+}
+
+export function settingRow(title: string, desc: string, control: Node): HTMLElement {
+  return el(
+    'div',
+    { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px' } },
+    el(
+      'div',
+      { style: { minWidth: '0', flex: '1' } },
+      el('div', { style: { fontWeight: '600', fontSize: '13.5px' } }, title),
+      el('div', { style: { fontSize: '12px', color: 'var(--text-2)', marginTop: '2px', lineHeight: '1.45' } }, desc)
+    ),
+    control
+  );
+}
 
 export function randomIdStr(): string {
   const buf = new Uint32Array(2);

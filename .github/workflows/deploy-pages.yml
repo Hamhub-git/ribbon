@@ -27,6 +27,8 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm run build
+        env:
+          RIBBON_CREATOR_KEY_HASH: ${{ secrets.RIBBON_CREATOR_KEY_HASH }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

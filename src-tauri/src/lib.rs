@@ -50,12 +50,24 @@ fn native_tl_benchmark(iterations: u32) -> String {
     )
 }
 
+#[tauri::command]
+fn set_content_protected(_window: tauri::Window, _protected: bool) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        _window
+            .set_content_protected(_protected)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             native_engine_info,
-            native_tl_benchmark
+            native_tl_benchmark,
+            set_content_protected
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ribbon Tauri application");

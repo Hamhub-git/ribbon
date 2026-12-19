@@ -35,6 +35,7 @@ pub struct SecretChat {
     pub messages_since_rekey: u32,
     pub rekey_count: u32,
     pub ttl_seconds: i32,
+    pub allow_screenshots: bool,
 }
 
 impl SecretChat {
@@ -58,6 +59,7 @@ impl SecretChat {
                 messages_since_rekey: 0,
                 rekey_count: 0,
                 ttl_seconds: 0,
+                allow_screenshots: false,
             },
             g_a,
         ))
@@ -85,6 +87,7 @@ impl SecretChat {
                 messages_since_rekey: 0,
                 rekey_count: 0,
                 ttl_seconds: 0,
+                allow_screenshots: false,
             },
             g_b,
             fp,

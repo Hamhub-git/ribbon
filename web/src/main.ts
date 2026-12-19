@@ -1,10 +1,12 @@
-import { Store, type ChatMessage, type Post } from './store/fsm';
+import { clearSessionAccountId, loadSessionAccountId } from './store/session';
+import { Store, type ChatMessage, type Post, type UserProfile } from './store/fsm';
 import { localDb } from './store/idb';
 import { loadConsent, loadPrivacySettings } from './store/privacy';
 import { defaultProfile, seedDialogs, seedMessages, seedPosts } from './store/seed';
+import { loadSettings } from './store/settings';
 import { applyTheme, detectInitialTheme } from './theme';
 import { RibbonApp } from './ui/app';
-import { initTelegramMiniApp, syncTgHeader } from './ui/tma';
+import { initTelegramMiniApp, setNativeContentProtected, syncTgHeader } from './ui/tma';
 import { PhysicsBridge } from './wasm/physics';
 import type { WorkerIn, WorkerOut } from './worker/protocol';
 
@@ -26,6 +28,10 @@ if (tma.tgUser?.username) profile.handle = `@${tma.tgUser.username}`;
 
 const initialConsent = loadConsent();
 const initialPrivacy = loadPrivacySettings();
+const initialSettings = loadSettings();
+const savedSession = loadSessionAccountId();
+
+void setNativeContentProtected(!initialSettings.allowScreenshots);
 
 const store = new Store({
   tab: 'discover',
@@ -42,6 +48,11 @@ const store = new Store({
   inspectorOpen: false,
   consent: initialConsent,
   privacy: initialPrivacy,
+  settings: initialSettings,
+  account: null,
+  authChecked: savedSession.accountId === null,
+  sessionOnly: savedSession.sessionOnly,
+  creatorUnlocked: false,
   posts: seedPosts(),
   dialogs: seedDialogs(),
   messages: seedMessages(),
@@ -159,12 +170,35 @@ PhysicsBridge.load(physWasmUrl)
   const retDays = store.get().privacy.retentionDays;
   if (retDays > 0) await localDb.purgeOlderThan(retDays);
 
-  const [savedProfile, savedPosts, savedMsgs] = await Promise.all([
+  const [savedAccount, savedProfile, savedPosts, savedMsgs] = await Promise.all([
+    savedSession.accountId ? localDb.getAccount(savedSession.accountId) : Promise.resolve(undefined),
     localDb.getProfile(),
     localDb.getAllPosts(),
     localDb.getAllMessages(),
   ]);
   const st = store.get();
+  let restoredAccount = st.account;
+  let restoredProfile: UserProfile = savedProfile ?? st.profile;
+  if (savedSession.accountId && !st.account) {
+    if (savedAccount) {
+      restoredAccount = savedAccount;
+      restoredProfile = {
+        accountId: savedAccount.accountId,
+        displayName: savedAccount.displayName,
+        handle: savedAccount.handle,
+        bio: savedAccount.bio,
+        inviteCode: savedAccount.inviteCode,
+        avatarColor: savedAccount.avatarColor,
+        avatarDataUrl: savedAccount.avatarDataUrl,
+      };
+    } else {
+      // Session pointer exists in storage, but IDB record is gone (e.g. session-only reload or manual clear)
+      clearSessionAccountId();
+      restoredAccount = null;
+    }
+  } else if (st.account) {
+    restoredProfile = st.profile;
+  }
   const postMap = new Map<string, Post>();
   for (const p of st.posts) postMap.set(p.id, p);
   for (const p of savedPosts) postMap.set(p.id, p);
@@ -186,7 +220,9 @@ PhysicsBridge.load(physWasmUrl)
   }
 
   store.patch({
-    profile: savedProfile ?? st.profile,
+    account: restoredAccount,
+    authChecked: true,
+    profile: restoredProfile,
     posts: mergedPosts,
     messages: mergedMsgs,
     metrics: { ...store.get().metrics, idbMs: +(performance.now() - idbT0).toFixed(1) },
@@ -239,7 +275,9 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
       app.showToast(`MTProto 2.0 Pong · ${msg.rttMs} ms`);
       break;
     case 'wire':
-      store.patch({ wire: [msg.event, ...st.wire].slice(0, 60) });
+      if (st.creatorUnlocked) {
+        store.patch({ wire: [msg.event, ...st.wire].slice(0, 60) });
+      }
       break;
     case 'cloud_ack': {
       void localDb.removeOutbox(msg.randomId);
@@ -290,10 +328,18 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
     case 'secret_ready': {
       const had = Boolean(st.secrets[msg.meta.chatId]);
       const defTtl = st.privacy.defaultSecretTtl;
-      const meta = !had && defTtl > 0 && msg.meta.ttlSeconds === 0 ? { ...msg.meta, ttlSeconds: defTtl } : msg.meta;
+      const defAllowSs = st.settings.allowScreenshots;
+      const meta = {
+        ...msg.meta,
+        ttlSeconds: !had && defTtl > 0 && msg.meta.ttlSeconds === 0 ? defTtl : msg.meta.ttlSeconds,
+        allowScreenshots: !had ? defAllowSs : msg.meta.allowScreenshots,
+      };
       store.patch({ secrets: { ...st.secrets, [meta.chatId]: meta } });
       if (!had && defTtl > 0 && msg.meta.ttlSeconds === 0) {
         sendWorker({ type: 'set_ttl', chatId: meta.chatId, ttlSeconds: defTtl });
+      }
+      if (!had && defAllowSs !== msg.meta.allowScreenshots) {
+        sendWorker({ type: 'set_screenshot_policy', chatId: meta.chatId, allowScreenshots: defAllowSs });
       }
       break;
     }
@@ -353,6 +399,26 @@ worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
       const prevMeta = st.secrets[msg.chatId];
       if (prevMeta) {
         store.patch({ secrets: { ...st.secrets, [msg.chatId]: { ...prevMeta, ttlSeconds: msg.ttlSeconds } } });
+      }
+      break;
+    }
+    case 'secret_screenshot_policy': {
+      const prevMeta = st.secrets[msg.chatId];
+      if (prevMeta) {
+        store.patch({
+          secrets: { ...st.secrets, [msg.chatId]: { ...prevMeta, allowScreenshots: msg.allowScreenshots } },
+        });
+      }
+      app.appendSystemMessage(
+        msg.chatId,
+        msg.allowScreenshots ? '对方已允许本对话截图' : '对方已开启本对话防截屏保护'
+      );
+      break;
+    }
+    case 'secret_screenshot_taken': {
+      app.appendSystemMessage(msg.chatId, '⚠️ 对方刚刚尝试了截屏');
+      if (st.tab === 'chats' && st.activePeerId === msg.chatId) {
+        app.showToast('⚠️ 对方刚刚尝试了截屏');
       }
       break;
     }

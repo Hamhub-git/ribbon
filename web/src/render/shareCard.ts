@@ -196,7 +196,7 @@ export function renderProfileShareCard(
     id: '001',
     author: profile.displayName,
     handle: profile.handle,
-    avatarColor: '',
+    avatarColor: profile.avatarColor ?? '',
     title: `来 Ribbon 找 ${profile.displayName} 玩吧`,
     caption: `${profile.bio}  邀请码：${profile.inviteCode}`,
     tag: '邀请名片',
@@ -208,6 +208,27 @@ export function renderProfileShareCard(
     peerId: 2001,
   };
   renderPostShareCard(canvas, fake, inviteUrl, 'landscape');
+  if (profile.avatarDataUrl) {
+    const img = new Image();
+    img.onload = () => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const cx = 148;
+      const cy = 148;
+      const r = 46;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      ctx.restore();
+    };
+    img.src = profile.avatarDataUrl;
+  }
 }
 
 export function downloadCanvasPng(canvas: HTMLCanvasElement, filename: string): void {
